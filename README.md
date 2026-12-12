@@ -1,13 +1,13 @@
 # mutant-v4: a Rust miner that falls back to DNS when its C2 is blocked
 
-*[@its_pickle_rickk](https://infosec.exchange/@its_pickle_rickk) · Phoenix A honeypot project · captured December 2026*
+*[@its_pickle_rickk](https://infosec.exchange/@its_pickle_rickk) · Phoenix A honeypot project · captured December 2026 · revision 5, see [Revision history](#revision-history)*
 
 In December 2026 an attacker used the fake Docker API on my honeypot to deliver a 2.4 MB Linux program
 that calls itself **mutant-v4**. It is a Monero miner written in Rust, and it is built with more care than
 most miners that arrive this way: its configuration is signed, it hides under a kernel thread's name, and
 when it cannot reach its command server over TCP it switches to DNS.
 
-I ran it once in an isolated lab. It never mined there, because it waits for its command server first.
+I ran one build in an isolated lab. It never mined there, because it waits for its command server first.
 Most of what follows therefore describes what the file contains, not what I watched it do, and I mark
 which is which.
 
@@ -69,7 +69,7 @@ told to fetch.
 | 2 | 2,397,712 bytes | `aeaed36f4f4d5a71f41004865d0c1c92fbe45998e0f9a6853c9c98f0733ce074` | Same code as build 3, different wallet secret |
 | 3 | 2,397,712 bytes | `8f436034a5c03a232c13f207f0907455c3c38df614fc0daab19d17397931fae6` | Same configuration as build 1 |
 
-All three are 64-bit ELF programs for x86-64, statically linked, position independent and stripped. They
+All five files, including builds 4a and 4b described in the update below, are 64-bit ELF programs for x86-64, statically linked, position independent and stripped. They
 are not packed. The tool chain is Rust; the file names the common Rust libraries for TLS, async
 networking and HTTP.
 
@@ -79,10 +79,9 @@ secret and the 64-byte signature. Every other byte is identical, which is what e
 re-signing its configuration would produce; a rebuild from source would normally change more. The
 re-signing is my inference from the changed signature field. I did not verify the signatures. Builds 1 and 3
 carry the same wallet secret; build 2 carries a different one.
-Build 1 is an older compile and lacks one thread-count tuning setting. All three have the same
-capabilities.
+Build 1 is an older compile. It lacks three strings the later builds have: the `PH_THREADS` and `PS_KEEP_SELF=1` environment settings, and a second cron path. It does have the keep-self name and messages and a thread-count key in its configuration format. Apart from `PH_THREADS`, all five files carry the same capability names.
 
-Build 1 had already been uploaded to VirusTotal, once, before my sensor first received it. That upload cannot be mine, because I did not yet have the file. *(public)* So someone else held build 1, with its wallet secret, before I did. The secret is shared across recipients and is not a mark set per target.
+Build 1 had already been uploaded to VirusTotal, once, before my sensor first received it. That upload cannot be mine, because I did not yet have the file. *(public)* So someone else held build 1, with its wallet secret, before I did. I cannot tell who: another target, a researcher, or the operator checking detection. What it shows is that this secret is not unique to my sensors.
 
 Many of the program's own messages are in French. I draw no conclusion from that about who wrote it.
 
@@ -111,8 +110,7 @@ derivation is confirmed from the decompiled configuration parser and reproduced 
 confirmed on the blockchain: I have not looked the address up in any pool or transaction record. 
 
 I am not printing the key or the derived address. That is a courtesy and not a protection. The block is
-unencrypted, I have given its marker and field order, and one build is already listed publicly, so
-anyone who wants the key can read it out of a sample. I only prefer that this report is not where it gets
+unencrypted, I have given its marker and field order, and at the time of writing all five files can be downloaded from MalwareBazaar with a free account, so anyone who wants the key can read it out of a sample. I only prefer that this report is not where it gets
 copied from.
 
 **The relay hostname.** The block and the program name two hostnames under one domain: one for the mining
@@ -124,8 +122,7 @@ names to resolve.
 
 ## What it did in the lab *(lab)*
 
-One run, on one Debian 13 virtual machine, as an ordinary user, on a network with no route to the
-internet. A second machine answered DNS with fake replies and listened on the ports a miner might try.
+The main run used build 1, on one Debian 13 virtual machine, as an ordinary user, on a network with no route to the internet. A second machine answered DNS with fake replies and listened on the ports a miner might try.
 Nothing from the run left the lab.
 
 - **It detached and renamed itself.** The program returned within about two seconds and left a multi-threaded background process whose short name is `[kworker/0:1]`, brackets included. That copies how `ps` displays a kernel worker thread, but the copy is flawed in ways that make it easy to spot (see *Indicators*). A real kernel thread also has no executable file and belongs to root; this one ran as my test user.
@@ -226,9 +223,9 @@ The program carries a short shell script, about 1.2 KB, that installs it on a ne
 |---|---|
 | `111.90.143.21` | Attacking address, download host and command server |
 | TCP 8080 (`/x86_64`) and TCP 80 (`/l64`, `/agent`) on that address, usually with `?rig=<hex>` | Downloads |
-| TCP 8099, then TCP 80, on that address | Command server |
-| UDP 53 on that address, TXT queries in the layout above | DNS fallback |
-| `95.133.161.254` | Second attacking address. Delivered build 4b from TCP 80 at `/l64?rig=<hex>` and by the same chunked upload *(sensor)*. Command server in build 4b *(static)* |
+| TCP 8099, then TCP 80, on that address (seen in the lab with build 1) | Command server |
+| UDP 53 on that address, TXT queries in the layout above (seen in the lab with build 1) | DNS fallback |
+| `95.133.161.254` | Second attacking address. Delivered build 4b from TCP 80 at `/l64?rig=<hex>` and by the same chunked upload *(sensor)*. Command server in build 4b; the same ports and DNS fallback are in its code, but I have not run it *(static)* |
 
 **On a host** *(static unless marked)*:
 
@@ -266,7 +263,7 @@ match as a strong lead and check it.
 ## Has this been seen before?
 
 I searched on 11 December 2026 for the program's name, its configuration marker, its protocol
-identifiers and the first build's hash, and found nothing *(public)*. Two published families are near it
+identifiers and the first build's hash, and found no published description of it *(public)*. The files themselves are in public malware repositories, as noted above; what I did not find is anyone writing about them. Two published families are near it
 in kind and are different programs:
 
 - **Pequod** ([Cypho, 13 August 2026](https://cypho.io/blogs/a-docker-and-redis-botnet-delivering-an-xmrig-miner-and-reverse-proxy-payload)):
@@ -299,20 +296,20 @@ After this report was first written, two more files reached my sensors. Both are
 
 **What is the same.** Both files carry the name `mutant-v4`, the `MUT4CFG1` configuration block in the same layout, and the same protocol identifiers. The configuration is still signed and not encrypted. The YARA rule matches both without change. *(static)*
 
-**What is new in the code.** Build 4 is a recompile, not an edited copy: the program code differs from the earlier builds throughout. I have not identified what the changes do, and I have not run build 4. An earlier version of this update listed `PS_KEEP_SELF=1`, `PH_THREADS=` and a changed cron path as new in build 4. That was wrong: all three are present from build 2 onward. *(static)*
+**What is new in the code.** Build 4 is a recompile, not an edited copy. Build 4a is the same size as builds 2 and 3, 2,397,712 bytes, but compared with build 3 it differs at 1,609,609 byte positions, about 85% of them in the program code. The code section is 64 bytes shorter, and the file size comes out the same because the sections after it start on page boundaries and the padding absorbs the change. A count like that says the program was built again; it does not say how much of the source changed, since a small change shifts everything after it. Build 4 carries no capability name that builds 2 and 3 lack. I have not identified what changed, and I have not run build 4. An earlier version of this update listed `PS_KEEP_SELF=1`, `PH_THREADS=` and a changed cron path as new in build 4. That was wrong: all three are present from build 2 onward. *(static)*
 
 **A second server address.** Build 4a has the same configuration as builds 1 and 3. Build 4b differs from 4a in its configuration only: the command server address is `95.133.161.254`, and the signature field has a different value. The address is one character longer, which makes the block and the file one byte larger. The wallet secret is unchanged. *(static)*
 
-**On my sensors.** The new address began delivering to my sensors about a day after the first deliveries, through the same Docker API route, pushing files into containers in the same small pieces and pointing downloads at itself. It delivered build 4b. Build 4a came from the original address. The original address made its last delivery on the morning of the day the new one began, and I have recorded nothing from it since. I cannot say whether the operator has moved or is keeping both. *(sensor)*
+**On my sensors.** The new address began delivering to my sensors later, through the same Docker API route, pushing files into containers in the same small pieces and pointing downloads at itself. It delivered build 4b. Build 4a came from the original address. The original address made its last delivery on the morning of the day the new one began, and I have recorded nothing from it since. I cannot say whether the operator has moved or is keeping both. *(sensor)*
 
-**The wallet secret.** Four of the five files (builds 1, 3, 4a and 4b) carry the same wallet secret. Only build 2 differs. All five files came to my sensors, so this adds nothing to the VirusTotal evidence above that the secret is shared across recipients.
+**The wallet secret.** Four of the five files (builds 1, 3, 4a and 4b) carry the same wallet secret. Only build 2 differs. All five files came to my sensors, so this adds nothing to the VirusTotal evidence above that the secret is not unique to my sensors.
 
 **The signature.** The signature field now has three values across the five files. It changed when only the wallet secret changed (builds 2 and 3) and when only the server address changed (builds 4a and 4b). So it appears to cover at least those two fields. I still have not verified any signature against a key.
 
 ## Method and limits
 
 - The files were delivered to my honeypot sensors. I do not know of any real victim.
-- One lab run of one build, as an ordinary user, with no route to the command server. Everything the
+- Two lab runs, both of build 1, as an ordinary user, with no route to the command server: one for network behaviour and a short second one to read process details. The other four files were not run. Everything the
   server would have told the program to do is unseen: mining, scanning, Redis, updates.
 - The capability table comes from names and messages in the file. A name is not proof that the code
   behind it works, or is finished.
@@ -323,3 +320,11 @@ After this report was first written, two more files reached my sensors. Both are
   last can be read from a sample; leaving them out is a courtesy, not a safeguard.
 - Exact capture timestamps and delivery totals are omitted. This makes my sensors harder to pick out from the report
   alone; it does not hide them from the operator.
+
+## Revision history
+
+- **Revision 5.** Changes after a third outside review. Public availability is stated consistently: the files can be downloaded from MalwareBazaar, and what I did not find is a published description. The wallet secret claim is narrowed from "shared across recipients" to "not unique to my sensors". The lab build is named, and the network table separates what was seen in the lab from what is read from the file. Evidence for calling build 4 a recompile is given, and the file properties now cover all five files. What build 1 lacks is stated the same way throughout.
+- **Revision 4.** Corrections. The update wrongly listed three strings as new in build 4; they date from build 2. The download ports were wrong: `/x86_64` is on port 8080, and `/l64` and `/agent` are on port 80. The configuration block is 217 bytes in build 4b. "Times and counts are omitted" became "timestamps and delivery totals", since the report does give the number of archive uploads.
+- **Revision 3.** Added the update on build 4 and the second server address, with two hashes and one address in the indicators.
+- **Revision 2.** Changes after two outside reviews. The statement that build 1 was already listed on MalwareBazaar was replaced by the order of its first VirusTotal upload, which is what the record supports. The signatures are described as inferred, not verified, and "refuses a block" became "reports a block", because refusal was not observed. The `kworker` section was rewritten after reading the live process: the earlier text said `ps` shows the name in brackets, which was backwards. The YARA rule went back to case-sensitive strings and was tested again. That test used 28 malware samples and no ordinary system programs; an earlier test had included 12 system programs, and I cut the claim back to what the current rule was tested on.
+- **Revision 1.** First version.
