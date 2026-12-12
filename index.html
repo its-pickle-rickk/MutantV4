@@ -229,7 +229,7 @@ section>h2+.prose,section>h2+ul,section>h2+dl{margin-top:10px}
     <h2>TL;DR</h2>
     <div class="prose">
       <ul class="list">
-        <li><strong>A Rust miner that names itself.</strong> A stripped, statically linked x86-64 program whose usage line reads <code class="inl">mutant-v4</code>. Three builds reached me; they share one code base and differ in configuration. <span class="ev c">static</span> Two later files, build 4, are covered in the update near the end.</li>
+        <li><strong>A Rust miner that names itself.</strong> A stripped, statically linked x86-64 program whose usage line reads <code class="inl">mutant-v4</code>. Three builds reached me at first; they share one code base and differ in configuration. <span class="ev c">static</span> Two later files, build 4, are covered in the update near the end.</li>
         <li><strong>Two deliveries at once through the Docker API.</strong> The attacker has the container download the miner over HTTP, and in the same second starts pushing the same file into the container in 150 small archive uploads. The second path needs no download tool inside the container. <span class="ev s">sensor</span></li>
         <li><strong>Signed configuration.</strong> A short block at the end of the file carries the server address, a relay hostname and the wallet secret, followed by a signature. It is signed but not encrypted. <span class="ev c">static</span></li>
         <li><strong>Three ways home.</strong> One TCP port, then port 80, then DNS TXT queries sent straight to the command server's address. <span class="ev l">lab</span></li>
@@ -253,8 +253,8 @@ section>h2+.prose,section>h2+ul,section>h2+dl{margin-top:10px}
           <tr><td>Day 1, continued</td><td>Three builds of the miner are delivered within a few hours.</td></tr>
         </tbody>
       </table></div>
-      <p>Exact times and counts are left out so that the report does not make my sensors easier to pick out. That is a limited measure: the operator knows what was sent where, and can likely work out which targets were mine from the delivery described here.</p>
-      <p><strong>Path one: download.</strong> The container is told to fetch a file from port 8080 of the attacking address. The path names the architecture (<code class="inl">/x86_64</code>, or <code class="inl">/l64</code>) and carries a <code class="inl">rig=&lt;hex&gt;</code> parameter. A small shell script is offered the same way at <code class="inl">/agent?rig=&lt;hex&gt;</code>. The <code class="inl">rig</code> value rose from one delivery to the next, so it looks like a session or build counter and not an identifier for the victim; I do not publish the values.</p>
+      <p>Exact timestamps and delivery totals are left out so that the report does not make my sensors easier to pick out. That is a limited measure: the operator knows what was sent where, and can likely work out which targets were mine from the delivery described here.</p>
+      <p><strong>Path one: download.</strong> The container is told to fetch the miner from the attacking address: from port 8080 at <code class="inl">/x86_64</code>, or from port 80 at <code class="inl">/l64</code>. Both carry a <code class="inl">rig=&lt;hex&gt;</code> parameter. A small shell script is offered on port 80 at <code class="inl">/agent</code>, usually with the same parameter. The <code class="inl">rig</code> value rose from one delivery to the next, so it looks like a session or build counter and not an identifier for the victim; I do not publish the values.</p>
       <p><strong>Path two: chunked archive upload.</strong> Docker's API lets a client put a tar archive into a container's filesystem. Starting in the same second as the download, the attacker sent each container 150 such archives into <code class="inl">/tmp</code>, each wrapping one piece of at most 16,000 bytes. Joined in order, the pieces of a batch are byte-for-byte the miner that the same container was told to download: same size, same SHA-256.</p>
       <p>The upload path works in a container that has no <code class="inl">curl</code> or <code class="inl">wget</code>, and it never produces a download URL, so a defender who only watches for outbound fetches from containers will not see it.</p>
       <p>The decoy executes nothing. I have the files because it stores what is uploaded and fetches what it is told to fetch.</p>
@@ -278,7 +278,7 @@ section>h2+.prose,section>h2+ul,section>h2+dl{margin-top:10px}
       <p>Build 1 had already been uploaded to VirusTotal, once, before my sensor first received it. That upload cannot be mine, because I did not yet have the file. <span class="ev p">public</span> So someone else held build 1, with its wallet secret, before I did. The secret is shared across recipients and is not a mark set per target.</p>
       <p>Many of the program's own messages are in French. I draw no conclusion from that about who wrote it.</p>
       <h3>The configuration block</h3>
-      <p>The configuration is not inside the program proper. It is a 216-byte block appended after it, opening with an eight-character marker, <code class="inl">MUT4CFG1</code>. In order it holds:</p>
+      <p>The configuration is not inside the program proper. It is a 216-byte block appended after it (217 bytes in build 4b, whose server address is one character longer), opening with an eight-character marker, <code class="inl">MUT4CFG1</code>. In order it holds:</p>
       <ul class="list">
         <li>the command server's address;</li>
         <li>a relay hostname;</li>
@@ -364,10 +364,10 @@ section>h2+.prose,section>h2+ul,section>h2+dl{margin-top:10px}
         <thead><tr><th>Indicator</th><th>Role</th></tr></thead>
         <tbody>
           <tr><td><code class="inl">111.90.143.21</code></td><td>Attacking address, download host and command server</td></tr>
-          <tr><td>TCP 8080 on that address, paths <code class="inl">/x86_64</code>, <code class="inl">/l64</code>, <code class="inl">/agent</code>, each with <code class="inl">?rig=&lt;hex&gt;</code></td><td>Downloads</td></tr>
+          <tr><td>TCP 8080 (<code class="inl">/x86_64</code>) and TCP 80 (<code class="inl">/l64</code>, <code class="inl">/agent</code>) on that address, usually with <code class="inl">?rig=&lt;hex&gt;</code></td><td>Downloads</td></tr>
           <tr><td>TCP 8099, then TCP 80, on that address</td><td>Command server</td></tr>
           <tr><td>UDP 53 on that address, TXT queries in the layout above</td><td>DNS fallback</td></tr>
-          <tr><td><code class="inl">95.133.161.254</code></td><td>Second attacking address and download host <span class="ev s">sensor</span>; command server in build 4b <span class="ev c">static</span></td></tr>
+          <tr><td><code class="inl">95.133.161.254</code></td><td>Second attacking address. Delivered build 4b from TCP 80 at <code class="inl">/l64?rig=&lt;hex&gt;</code> and by the same chunked upload <span class="ev s">sensor</span>. Command server in build 4b <span class="ev c">static</span></td></tr>
         </tbody>
       </table></div>
       <p><strong>On a host</strong> <span class="ev c">static unless marked</span>:</p>
@@ -419,9 +419,9 @@ section>h2+.prose,section>h2+ul,section>h2+dl{margin-top:10px}
         </tbody>
       </table></div>
       <p><strong>What is the same.</strong> Both files carry the name <code class="inl">mutant-v4</code>, the <code class="inl">MUT4CFG1</code> configuration block in the same layout, and the same protocol identifiers. The configuration is still signed and not encrypted. The YARA rule matches both without change. <span class="ev c">static</span></p>
-      <p><strong>What is new in the code.</strong> Build 4 is a recompile, not an edited copy: the program code differs from the earlier builds throughout. Three new names appear in the file: <code class="inl">PS_KEEP_SELF=1</code>, <code class="inl">PH_THREADS=</code>, and a different path for the cron entry. These are named in the file only. I have not run build 4 and do not know what they do. <span class="ev c">static</span></p>
-      <p><strong>A second server address.</strong> Build 4a has the same configuration as builds 1 and 3. Build 4b differs from 4a in its configuration only: the command server address is <code class="inl">95.133.161.254</code>, and the signature field has a different value. The wallet secret is unchanged. <span class="ev c">static</span></p>
-      <p><strong>On my sensors.</strong> The new address began delivering to my sensors about a day after the first deliveries, through the same Docker API route, pushing files into containers and pointing downloads at itself. The original address stopped delivering earlier that day, and I have recorded nothing from it since. I cannot say whether the operator has moved or is keeping both. <span class="ev s">sensor</span></p>
+      <p><strong>What is new in the code.</strong> Build 4 is a recompile, not an edited copy: the program code differs from the earlier builds throughout. I have not identified what the changes do, and I have not run build 4. An earlier version of this update listed <code class="inl">PS_KEEP_SELF=1</code>, <code class="inl">PH_THREADS=</code> and a changed cron path as new in build 4. That was wrong: all three are present from build 2 onward. <span class="ev c">static</span></p>
+      <p><strong>A second server address.</strong> Build 4a has the same configuration as builds 1 and 3. Build 4b differs from 4a in its configuration only: the command server address is <code class="inl">95.133.161.254</code>, and the signature field has a different value. The address is one character longer, which makes the block and the file one byte larger. The wallet secret is unchanged. <span class="ev c">static</span></p>
+      <p><strong>On my sensors.</strong> The new address began delivering to my sensors about a day after the first deliveries, through the same Docker API route, pushing files into containers in the same small pieces and pointing downloads at itself. It delivered build 4b. Build 4a came from the original address. The original address made its last delivery on the morning of the day the new one began, and I have recorded nothing from it since. I cannot say whether the operator has moved or is keeping both. <span class="ev s">sensor</span></p>
       <p><strong>The wallet secret.</strong> Four of the five files (builds 1, 3, 4a and 4b) carry the same wallet secret. Only build 2 differs. All five files came to my sensors, so this adds nothing to the VirusTotal evidence above that the secret is shared across recipients.</p>
       <p><strong>The signature.</strong> The signature field now has three values across the five files. It changed when only the wallet secret changed (builds 2 and 3) and when only the server address changed (builds 4a and 4b). So it appears to cover at least those two fields. I still have not verified any signature against a key.</p>
     </div>
@@ -436,7 +436,7 @@ section>h2+.prose,section>h2+ul,section>h2+dl{margin-top:10px}
         <li>The capability table comes from names and messages in the file. A name is not proof that the code behind it works, or is finished.</li>
         <li>I did not contact the command server, the hostnames or any pool, and I did not use the key in the configuration.</li>
         <li>Not printed here: the wallet key and address, the builder's account name that appears in build paths, the domain the two hostnames sit under, raw DNS queries from the lab, and the <code class="inl">rig</code> values. All but the last can be read from a sample; leaving them out is a courtesy, not a safeguard.</li>
-        <li>Exact capture times and counts are omitted. This makes my sensors harder to pick out from the report alone; it does not hide them from the operator.</li>
+        <li>Exact capture timestamps and delivery totals are omitted. This makes my sensors harder to pick out from the report alone; it does not hide them from the operator.</li>
       </ul>
     </div>
   </section>

@@ -3,7 +3,7 @@ rule mutant_v4_miner
     meta:
         description = "mutant-v4: Rust Linux miner with signed config trailer, own command protocol and DNS TXT fallback"
         author = "its-pickle-rickk"
-        date = "2026-12-11"
+        date = "2026-12-12"
         reference = "https://github.com/its-pickle-rickk/MutantV4"
         hash1 = "99070826ccf84d064f59e6631e45fc0bad7ed2f9906d357d431ed652b1617bd2"
         hash2 = "aeaed36f4f4d5a71f41004865d0c1c92fbe45998e0f9a6853c9c98f0733ce074"

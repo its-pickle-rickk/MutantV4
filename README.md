@@ -21,7 +21,7 @@ names or messages are present but which I have not seen work.
 ## TL;DR
 
 - **A Rust miner that names itself.** A stripped, statically linked x86-64 program whose usage line reads
-  `mutant-v4`. Three builds reached me; they share one code base and differ in configuration. *(static)* Two later files, build 4, are covered in the update near the end.
+  `mutant-v4`. Three builds reached me at first; they share one code base and differ in configuration. *(static)* Two later files, build 4, are covered in the update near the end.
 - **Two deliveries at once through the Docker API.** The attacker has the container download the miner
   over HTTP, and in the same second starts pushing the same file into the container in 150 small
   archive uploads. The second path needs no download tool inside the container. *(sensor)*
@@ -44,14 +44,11 @@ names or messages are present but which I have not seen work.
 | December, Day 1 | The same address returns. It creates containers and, for each, does two things at once (below). |
 | Day 1, continued | Three builds of the miner are delivered within a few hours. |
 
-Exact times and counts are left out so that the report does not make my sensors easier to pick out. That
+Exact timestamps and delivery totals are left out so that the report does not make my sensors easier to pick out. That
 is a limited measure: the operator knows what was sent where, and can likely work out which targets were
 mine from the delivery described here.
 
-**Path one: download.** The container is told to fetch a file from port 8080 of the attacking address.
-The path names the architecture (`/x86_64`, or `/l64`) and carries a `rig=<hex>` parameter. A small shell
-script is offered the same way at `/agent?rig=<hex>`. The `rig` value rose from one delivery to the next, so it looks
-like a session or build counter and not an identifier for the victim; I do not publish the values.
+**Path one: download.** The container is told to fetch the miner from the attacking address: from port 8080 at `/x86_64`, or from port 80 at `/l64`. Both carry a `rig=<hex>` parameter. A small shell script is offered on port 80 at `/agent`, usually with the same parameter. The `rig` value rose from one delivery to the next, so it looks like a session or build counter and not an identifier for the victim; I do not publish the values.
 
 **Path two: chunked archive upload.** Docker's API lets a client put a tar archive into a container's
 filesystem. Starting in the same second as the download, the attacker sent each container 150 such
@@ -91,7 +88,7 @@ Many of the program's own messages are in French. I draw no conclusion from that
 
 ### The configuration block
 
-The configuration is not inside the program proper. It is a 216-byte block appended after it, opening
+The configuration is not inside the program proper. It is a 216-byte block appended after it (217 bytes in build 4b, whose server address is one character longer), opening
 with an eight-character marker, `MUT4CFG1`. In order it holds:
 
 - the command server's address;
@@ -228,10 +225,10 @@ The program carries a short shell script, about 1.2 KB, that installs it on a ne
 | Indicator | Role |
 |---|---|
 | `111.90.143.21` | Attacking address, download host and command server |
-| TCP 8080 on that address, paths `/x86_64`, `/l64`, `/agent`, each with `?rig=<hex>` | Downloads |
+| TCP 8080 (`/x86_64`) and TCP 80 (`/l64`, `/agent`) on that address, usually with `?rig=<hex>` | Downloads |
 | TCP 8099, then TCP 80, on that address | Command server |
 | UDP 53 on that address, TXT queries in the layout above | DNS fallback |
-| `95.133.161.254` | Second attacking address and download host *(sensor)*; command server in build 4b *(static)* |
+| `95.133.161.254` | Second attacking address. Delivered build 4b from TCP 80 at `/l64?rig=<hex>` and by the same chunked upload *(sensor)*. Command server in build 4b *(static)* |
 
 **On a host** *(static unless marked)*:
 
@@ -302,11 +299,11 @@ After this report was first written, two more files reached my sensors. Both are
 
 **What is the same.** Both files carry the name `mutant-v4`, the `MUT4CFG1` configuration block in the same layout, and the same protocol identifiers. The configuration is still signed and not encrypted. The YARA rule matches both without change. *(static)*
 
-**What is new in the code.** Build 4 is a recompile, not an edited copy: the program code differs from the earlier builds throughout. Three new names appear in the file: `PS_KEEP_SELF=1`, `PH_THREADS=`, and a different path for the cron entry. These are named in the file only. I have not run build 4 and do not know what they do. *(static)*
+**What is new in the code.** Build 4 is a recompile, not an edited copy: the program code differs from the earlier builds throughout. I have not identified what the changes do, and I have not run build 4. An earlier version of this update listed `PS_KEEP_SELF=1`, `PH_THREADS=` and a changed cron path as new in build 4. That was wrong: all three are present from build 2 onward. *(static)*
 
-**A second server address.** Build 4a has the same configuration as builds 1 and 3. Build 4b differs from 4a in its configuration only: the command server address is `95.133.161.254`, and the signature field has a different value. The wallet secret is unchanged. *(static)*
+**A second server address.** Build 4a has the same configuration as builds 1 and 3. Build 4b differs from 4a in its configuration only: the command server address is `95.133.161.254`, and the signature field has a different value. The address is one character longer, which makes the block and the file one byte larger. The wallet secret is unchanged. *(static)*
 
-**On my sensors.** The new address began delivering to my sensors about a day after the first deliveries, through the same Docker API route, pushing files into containers and pointing downloads at itself. The original address stopped delivering earlier that day, and I have recorded nothing from it since. I cannot say whether the operator has moved or is keeping both. *(sensor)*
+**On my sensors.** The new address began delivering to my sensors about a day after the first deliveries, through the same Docker API route, pushing files into containers in the same small pieces and pointing downloads at itself. It delivered build 4b. Build 4a came from the original address. The original address made its last delivery on the morning of the day the new one began, and I have recorded nothing from it since. I cannot say whether the operator has moved or is keeping both. *(sensor)*
 
 **The wallet secret.** Four of the five files (builds 1, 3, 4a and 4b) carry the same wallet secret. Only build 2 differs. All five files came to my sensors, so this adds nothing to the VirusTotal evidence above that the secret is shared across recipients.
 
@@ -324,5 +321,5 @@ After this report was first written, two more files reached my sensors. Both are
 - Not printed here: the wallet key and address, the builder's account name that appears in build paths,
   the domain the two hostnames sit under, raw DNS queries from the lab, and the `rig` values. All but the
   last can be read from a sample; leaving them out is a courtesy, not a safeguard.
-- Exact capture times and counts are omitted. This makes my sensors harder to pick out from the report
+- Exact capture timestamps and delivery totals are omitted. This makes my sensors harder to pick out from the report
   alone; it does not hide them from the operator.
