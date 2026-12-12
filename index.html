@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>mutant-v4: a Rust miner that falls back to DNS when its C2 is blocked</title>
+<meta name="description" content="Honeypot analysis of mutant-v4, a Monero miner written in Rust and delivered through an exposed Docker API. Its configuration is signed, it hides under a kernel thread's name, and it falls back from TCP to DNS to reach its command server. With indicators, a DNS pattern and a YARA rule.">
+<meta name="author" content="its_pickle_rickk">
+<meta name="fediverse:creator" content="@its_pickle_rickk@infosec.exchange">
+<link rel="me" href="https://infosec.exchange/@its_pickle_rickk">
+<link rel="canonical" href="https://its-pickle-rickk.github.io/MutantV4/">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Phoenix A honeypot project">
+<meta property="og:title" content="mutant-v4: a Rust miner that falls back to DNS when its C2 is blocked">
+<meta property="og:description" content="Honeypot analysis of mutant-v4, a Monero miner written in Rust and delivered through an exposed Docker API. Its configuration is signed, it hides under a kernel thread's name, and it falls back from TCP to DNS to reach its command server. With indicators, a DNS pattern and a YARA rule.">
+<meta property="og:url" content="https://its-pickle-rickk.github.io/MutantV4/">
+<meta property="og:image" content="https://its-pickle-rickk.github.io/MutantV4/card.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="2400">
+<meta property="og:image:height" content="1260">
+<meta property="og:image:alt" content="Card reading: Honeypot threat intelligence. mutant-v4. A Rust miner that falls back to DNS when its C2 is blocked. Signed config, DNS fallback, YARA rule.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="mutant-v4: a Rust miner that falls back to DNS when its C2 is blocked">
+<meta name="twitter:description" content="Honeypot analysis of mutant-v4, a Monero miner written in Rust and delivered through an exposed Docker API. Its configuration is signed, it hides under a kernel thread's name, and it falls back from TCP to DNS to reach its command server. With indicators, a DNS pattern and a YARA rule.">
+<meta name="twitter:image" content="https://its-pickle-rickk.github.io/MutantV4/card.png">
+<meta name="twitter:image:alt" content="Card reading: Honeypot threat intelligence. mutant-v4. A Rust miner that falls back to DNS when its C2 is blocked. Signed config, DNS fallback, YARA rule.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{-webkit-text-size-adjust:100%}
+body{margin:0}
+img{max-width:100%}
+[hidden]{display:none!important}
+:root{
+  --bg:#f6f4ef; --surface:#ffffff; --panel:#f0ece3; --fg:#1b1d23; --muted:#5a6069;
+  --border:#e2ded3; --line:#d7d2c6;
+  --accent:#8b2252;
+  --signal:#c04a22;
+  --ok:#277a53;
+  --code:#24272e; --cm:#8c9099; --st:#277a53; --kw:#8544ad; --hl:#c04a22; --num:#8b2252;
+  --chip:#f5ecf0; --chip-fg:#8b2252;
+  --mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  --disp:"Space Grotesk",system-ui,sans-serif;
+  --body:"Inter",system-ui,-apple-system,sans-serif;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0d1016; --surface:#161a22; --panel:#10131a; --fg:#e7e4dc; --muted:#99a0ab;
+  --border:#262c37; --line:#2a313d;
+  --accent:#e88aaf; --signal:#ff8a5c; --ok:#79cf9f;
+  --code:#d8dbe2; --cm:#6a7280; --st:#79cf9f; --kw:#c79bf0; --hl:#ff9a6b; --num:#e88aaf;
+  --chip:#2a1a22; --chip-fg:#e88aaf;
+  color-scheme:dark;
+}}
+:root[data-theme="dark"]{
+  --bg:#0d1016; --surface:#161a22; --panel:#10131a; --fg:#e7e4dc; --muted:#99a0ab;
+  --border:#262c37; --line:#2a313d;
+  --accent:#e88aaf; --signal:#ff8a5c; --ok:#79cf9f;
+  --code:#d8dbe2; --cm:#6a7280; --st:#79cf9f; --kw:#c79bf0; --hl:#ff9a6b; --num:#e88aaf;
+  --chip:#2a1a22; --chip-fg:#e88aaf;
+  color-scheme:dark;
+}
+body{background:var(--bg);color:var(--fg);font-family:var(--body);line-height:1.6;
+  font-size:16px;-webkit-font-smoothing:antialiased;letter-spacing:-0.004em}
+.gutter{padding-left:max(18px,env(safe-area-inset-left,0px));padding-right:max(18px,env(safe-area-inset-right,0px))}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:20;
+  background:var(--surface)}
+.topbar{position:sticky;top:env(safe-area-inset-top,0px);z-index:15;
+  background:color-mix(in srgb,var(--surface) 86%,transparent);backdrop-filter:blur(10px);
+  border-bottom:1px solid var(--border)}
+.topbar .in{max-width:62rem;margin:0 auto;display:flex;align-items:center;gap:14px;height:52px}
+.mark{font-family:var(--mono);font-weight:700;font-size:15px;letter-spacing:-0.02em;display:flex;align-items:center;gap:8px}
+.mark .dot{width:8px;height:8px;border-radius:50%;background:var(--signal);box-shadow:0 0 0 3px color-mix(in srgb,var(--signal) 22%,transparent)}
+.mark b{color:var(--accent)}
+.topbar .sp{flex:1}
+.tlp{font-family:var(--mono);font-size:10.5px;font-weight:700;letter-spacing:.08em;
+  padding:3px 7px;border:1px solid var(--line);border-radius:5px;color:var(--muted)}
+.tbtn{font:inherit;font-size:13px;cursor:pointer;background:transparent;color:var(--muted);
+  border:1px solid var(--border);border-radius:7px;width:34px;height:30px;display:grid;place-items:center;padding:0}
+.tbtn:hover{color:var(--fg);border-color:var(--line)}
+.tbtn svg{width:16px;height:16px}
+main{max-width:52rem;margin:0 auto;padding-top:34px;padding-bottom:72px}
+section{margin-top:40px}
+.prose p{margin:0 0 14px;max-width:40rem}
+.eyebrow{font-family:var(--mono);font-size:11.5px;font-weight:700;letter-spacing:.14em;
+  text-transform:uppercase;color:var(--signal);margin:0 0 14px}
+h1{font-family:var(--disp);font-weight:700;font-size:clamp(2.3rem,7vw,3.5rem);line-height:1.02;
+  letter-spacing:-0.03em;margin:0;text-wrap:balance}
+h1 .slash{color:var(--muted);font-weight:500}
+.lede{font-family:var(--disp);font-weight:500;font-size:clamp(1.12rem,2.6vw,1.4rem);line-height:1.4;
+  color:var(--fg);margin:18px 0 0;max-width:34rem;text-wrap:balance;letter-spacing:-0.01em}
+.abstract{margin-top:22px}
+.abstract p{color:var(--muted);max-width:40rem}
+.facts{display:flex;flex-wrap:wrap;gap:8px;margin-top:26px}
+.fact{font-family:var(--mono);font-size:12px;font-weight:500;line-height:1.3;
+  background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:9px 12px;min-width:0}
+.fact b{color:var(--accent);font-weight:700}
+.fact .s{color:var(--signal);font-weight:700}
+h2{font-family:var(--disp);font-weight:600;font-size:1.6rem;letter-spacing:-0.02em;line-height:1.1;
+  margin:0 0 4px;text-wrap:balance}
+.kick{font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;
+  color:var(--accent);display:block;margin-bottom:10px}
+h3{font-family:var(--disp);font-weight:600;font-size:1.12rem;letter-spacing:-0.01em;margin:26px 0 8px}
+.rule{height:1px;background:var(--border);border:0;margin:0}
+.code{background:var(--panel);border:1px solid var(--border);border-radius:10px;overflow-x:auto;margin:16px 0}
+.code pre{margin:0;padding:15px 16px;min-width:0}
+.code code{font-family:var(--mono);font-size:13px;line-height:1.65;color:var(--code);white-space:pre;letter-spacing:0}
+.code .cap{display:flex;gap:8px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--border);
+  font-family:var(--mono);font-size:11px;font-weight:600;letter-spacing:.03em;color:var(--muted);flex-wrap:wrap}
+.code .cap .tag{color:var(--accent)}
+.code .cap .sp{flex:1}
+.cm{color:var(--cm)} .st{color:var(--st)} .kw{color:var(--kw)} .hl{color:var(--hl);font-weight:700} .nm{color:var(--num)}
+code.inl{font-family:var(--mono);font-size:.88em;background:var(--panel);border:1px solid var(--border);
+  padding:1px 5px;border-radius:5px;color:var(--fg);word-break:break-word}
+.tw{overflow-x:auto;margin:16px 0;border:1px solid var(--border);border-radius:10px}
+table{border-collapse:collapse;width:100%;font-size:13.5px;min-width:0}
+th,td{text-align:left;padding:9px 13px;border-bottom:1px solid var(--border);vertical-align:top}
+thead th{font-family:var(--mono);font-size:10.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;
+  color:var(--muted);background:var(--panel)}
+tbody tr:last-child td{border-bottom:0}
+td.m,th.m{font-family:var(--mono);font-size:12.5px;white-space:nowrap}
+td .ty{font-family:var(--mono);font-weight:700;color:var(--accent)}
+.lin td:first-child{color:var(--signal);font-family:var(--mono);font-weight:600;white-space:nowrap}
+.call{border:1px solid var(--border);border-left:3px solid var(--signal);background:var(--surface);
+  border-radius:10px;padding:14px 16px;margin:18px 0}
+.call.ok{border-left-color:var(--ok)}
+.call .h{font-family:var(--disp);font-weight:600;font-size:.98rem;margin:0 0 4px}
+.call p{margin:0;color:var(--muted);font-size:14.5px;max-width:42rem}
+.call.ok .h{color:var(--ok)}
+.cp{font:inherit;font-family:var(--mono);font-size:10.5px;font-weight:600;cursor:pointer;
+  background:transparent;border:1px solid var(--line);border-radius:5px;color:var(--muted);padding:2px 7px}
+.cp:hover{color:var(--fg)} .cp.done{color:var(--ok);border-color:var(--ok)}
+.ioc dt{font-family:var(--mono);font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;
+  color:var(--muted);margin-top:14px}
+.ioc dd{margin:3px 0 0;font-family:var(--mono);font-size:13px;word-break:break-word}
+.ioc dd .hash{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sins{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0}
+.sin{font-family:var(--mono);font-size:11.5px;font-weight:600;letter-spacing:.04em;
+  background:var(--chip);color:var(--chip-fg);border-radius:6px;padding:5px 10px}
+footer{margin-top:56px;border-top:1px solid var(--border);padding-top:20px;color:var(--muted);font-size:12.5px}
+footer p{margin:0 0 6px;max-width:40rem}
+footer .mono{font-family:var(--mono)}
+a{color:var(--accent);text-decoration:none;border-bottom:1px solid color-mix(in srgb,var(--accent) 35%,transparent)}
+a:hover{border-bottom-color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
+.load{opacity:0;transform:translateY(8px);animation:rise .6s cubic-bezier(.2,.7,.2,1) forwards}
+@media (prefers-reduced-motion:reduce){.load{animation:none;opacity:1;transform:none}}
+@keyframes rise{to{opacity:1;transform:none}}
+@media (max-width:560px){ main{padding-top:24px} h2{font-size:1.4rem} .code code{font-size:12px} }
+.byline{font-family:var(--mono);font-size:11.5px;color:var(--muted);margin:14px 0 0;letter-spacing:.01em}
+.note{font-size:13.5px;color:var(--muted);max-width:40rem;margin:10px 0 0}
+.sin i{font-style:normal;font-weight:500;opacity:.75}
+.sin.off{background:transparent;border:1px dashed var(--line);color:var(--muted)}
+.ev{font-family:var(--mono);font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;
+  border:1px solid var(--line);border-radius:4px;padding:1px 5px;white-space:nowrap;color:var(--muted);vertical-align:1px}
+.ev.s{color:var(--signal);border-color:color-mix(in srgb,var(--signal) 45%,transparent)}
+.ev.l{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 45%,transparent)}
+.ev.c{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
+.lv{font-family:var(--mono);font-size:11px;font-weight:700;border-radius:4px;padding:2px 7px;white-space:nowrap;
+  background:var(--panel);border:1px solid var(--border);color:var(--muted)}
+.lv.x{color:var(--signal);border-color:color-mix(in srgb,var(--signal) 45%,transparent)}
+.lv.p{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
+.lv.u{border-style:dashed}
+ul.list,ul.legend{margin:10px 0 16px;padding-left:1.15rem;max-width:42rem}
+ul.list li{margin:0 0 8px}
+ul.legend{list-style:none;padding-left:0;font-size:14px;color:var(--muted)}
+ul.legend li{margin:0 0 7px}
+ul.legend .lv{display:inline-block;min-width:4.6rem;text-align:center;margin-right:8px}
+.ioc dd.sub{font-size:12.5px;color:var(--muted);font-family:var(--body)}
+.ioc.fp{margin:0 0 6px}
+.ioc.fp dt{margin-top:8px}
+td:last-child .ev{display:inline-block;margin:0 2px 2px 0}
+.lin td:last-child{white-space:nowrap}
+.lin td:nth-child(2){min-width:11rem}
+.tl td.m{color:var(--signal);font-weight:600}
+section>h2+.prose,section>h2+ul,section>h2+dl{margin-top:10px}
+
+:root{--accent:#0f766e;--signal:#b45309;--chip:#e0f5f2;--chip-fg:#0f766e;--num:#0f766e;--hl:#b45309}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--accent:#5eead4;--signal:#fbbf6b;--chip:#10292a;--chip-fg:#5eead4;--num:#5eead4;--hl:#fbbf6b}}
+:root[data-theme="dark"]{--accent:#5eead4;--signal:#fbbf6b;--chip:#10292a;--chip-fg:#5eead4;--num:#5eead4;--hl:#fbbf6b}
+.ev.p{color:var(--kw);border-color:color-mix(in srgb,var(--kw) 45%,transparent)}
+.mono{font-family:var(--mono)}
+.prose ol.list{padding-left:22px}
+.prose h3{margin-top:26px}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="in gutter">
+    <span class="mark"><span class="dot"></span><span>mutant<b>-v4</b></span></span>
+    <span class="sp"></span>
+    <span class="tlp">TLP:CLEAR</span>
+    <button class="tbtn" id="themeBtn" aria-label="Toggle light and dark theme" title="Toggle theme"></button>
+  </div>
+</header>
+
+<main class="gutter">
+
+  <div class="load">
+    <p class="eyebrow">Cryptominer &middot; Malware analysis</p>
+    <h1>mutant-v4</h1>
+    <p class="lede">A Monero miner written in Rust, delivered through an exposed Docker API, that signs its configuration, hides as a kernel thread and falls back to DNS when its command server is blocked.</p>
+    <p class="byline"><a rel="me" href="https://infosec.exchange/@its_pickle_rickk">@its_pickle_rickk</a> &middot; Phoenix A honeypot project &middot; captured December 2026</p>
+    <div class="abstract prose">
+      <p>In December 2026 an attacker used the fake Docker API on my honeypot to deliver a 2.4 MB Linux program that calls itself mutant-v4. It is a Monero miner written in Rust, and it is built with more care than most miners that arrive this way.</p>
+      <p>I ran it once in an isolated lab. It never mined there, because it waits for its command server first. Most of this report therefore describes what the file contains, not what I watched it do, and I mark which is which.</p>
+      <p>I found no public report of this family as of 11 December 2026.</p>
+    </div>
+    <div class="facts">
+      <span class="fact"><b>3</b> builds, one code base</span>
+      <span class="fact"><b>150</b> archive uploads per delivery</span>
+      <span class="fact"><b>216</b>-byte signed configuration</span>
+      <span class="fact">TCP 8099, then 80, then <b>DNS</b></span>
+      <span class="fact">hides as <b>kworker</b></span>
+      <span class="fact">YARA + DNS pattern</span>
+    </div>
+    <div class="call ok">
+      <p class="h">How to read this report</p>
+      <p><span class="ev s">sensor</span> means recorded by my honeypot. <span class="ev l">lab</span> means seen in an isolated lab run with no route to the internet. <span class="ev c">static</span> means read from the file without running it. <span class="ev p">public</span> means checked against public records. <strong>Named in the file</strong> means a capability whose names or messages are present but which I have not seen work.</p>
+    </div>
+  </div>
+
+  <hr class="rule" style="margin-top:38px">
+
+  <section>
+    <span class="kick">00</span>
+    <h2>TL;DR</h2>
+    <div class="prose">
+      <ul class="list">
+        <li><strong>A Rust miner that names itself.</strong> A stripped, statically linked x86-64 program whose usage line reads <code class="inl">mutant-v4</code>. Three builds reached me; they share one code base and differ in configuration. <span class="ev c">static</span></li>
+        <li><strong>Two deliveries at once through the Docker API.</strong> The attacker has the container download the miner over HTTP, and in the same second starts pushing the same file into the container in 150 small archive uploads. The second path needs no download tool inside the container. <span class="ev s">sensor</span></li>
+        <li><strong>Signed configuration.</strong> A short block at the end of the file carries the server address, a relay hostname and the wallet secret, followed by a signature. It is signed but not encrypted. <span class="ev c">static</span></li>
+        <li><strong>Three ways home.</strong> One TCP port, then port 80, then DNS TXT queries sent straight to the command server's address. <span class="ev l">lab</span></li>
+        <li><strong>It hides as <code class="inl">kworker</code>.</strong> The running process takes a kernel worker thread's name. The disguise is flawed and easy to spot. <span class="ev l">lab</span></li>
+        <li><strong>It waits for orders.</strong> In my run it never contacted a mining pool, because no command server answered. <span class="ev l">lab</span></li>
+        <li><strong>A long list of named capabilities I have not seen work:</strong> scanning address ranges, loading Redis modules, running from memory without a file, updating itself, throttling its CPU use. <span class="ev c">static</span></li>
+        <li><strong>Indicators, a YARA rule, a Docker log hunt and a DNS pattern are below.</strong></li>
+      </ul>
+    </div>
+  </section>
+  <section>
+    <span class="kick">01</span>
+    <h2>How it arrived</h2>
+    <div class="prose">
+      <p><span class="ev s">sensor</span></p>
+      <div class="tw"><table>
+        <thead><tr><th>When</th><th>What</th></tr></thead>
+        <tbody>
+          <tr><td>Late November</td><td>First contact. One address works on my Docker API decoy for a few days: it creates containers, tries to reach the host from inside them, and has them fetch a small shell script from itself.</td></tr>
+          <tr><td>December, Day 1</td><td>The same address returns. It creates containers and, for each, does two things at once (below).</td></tr>
+          <tr><td>Day 1, continued</td><td>Three builds of the miner are delivered within a few hours.</td></tr>
+        </tbody>
+      </table></div>
+      <p>Exact times and counts are left out so that the report does not make my sensors easier to pick out. That is a limited measure: the operator knows what was sent where, and can likely work out which targets were mine from the delivery described here.</p>
+      <p><strong>Path one: download.</strong> The container is told to fetch a file from port 8080 of the attacking address. The path names the architecture (<code class="inl">/x86_64</code>, or <code class="inl">/l64</code>) and carries a <code class="inl">rig=&lt;hex&gt;</code> parameter. A small shell script is offered the same way at <code class="inl">/agent?rig=&lt;hex&gt;</code>. The <code class="inl">rig</code> value rose from one delivery to the next, so it looks like a session or build counter and not an identifier for the victim; I do not publish the values.</p>
+      <p><strong>Path two: chunked archive upload.</strong> Docker's API lets a client put a tar archive into a container's filesystem. Starting in the same second as the download, the attacker sent each container 150 such archives into <code class="inl">/tmp</code>, each wrapping one piece of at most 16,000 bytes. Joined in order, the pieces of a batch are byte-for-byte the miner that the same container was told to download: same size, same SHA-256.</p>
+      <p>The upload path works in a container that has no <code class="inl">curl</code> or <code class="inl">wget</code>, and it never produces a download URL, so a defender who only watches for outbound fetches from containers will not see it.</p>
+      <p>The decoy executes nothing. I have the files because it stores what is uploaded and fetches what it is told to fetch.</p>
+    </div>
+  </section>
+  <section>
+    <span class="kick">02</span>
+    <h2>What the file is</h2>
+    <div class="prose">
+      <p><span class="ev c">static</span></p>
+      <div class="tw"><table>
+        <thead><tr><th>Build</th><th>Size</th><th>SHA-256</th><th>Note</th></tr></thead>
+        <tbody>
+          <tr><td>1</td><td>2,393,616 bytes</td><td><code class="inl">99070826ccf84d064f59e6631e45fc0bad7ed2f9906d357d431ed652b1617bd2</code></td><td>Older build</td></tr>
+          <tr><td>2</td><td>2,397,712 bytes</td><td><code class="inl">aeaed36f4f4d5a71f41004865d0c1c92fbe45998e0f9a6853c9c98f0733ce074</code></td><td>Same code as build 3, different wallet secret</td></tr>
+          <tr><td>3</td><td>2,397,712 bytes</td><td><code class="inl">8f436034a5c03a232c13f207f0907455c3c38df614fc0daab19d17397931fae6</code></td><td>Same configuration as build 1</td></tr>
+        </tbody>
+      </table></div>
+      <p>All three are 64-bit ELF programs for x86-64, statically linked, position independent and stripped. They are not packed. The tool chain is Rust; the file names the common Rust libraries for TLS, async networking and HTTP.</p>
+      <p>Builds 2 and 3 differ by 97 bytes. One is a single digit in an embedded shell command, which changes a start-up delay from 3 seconds to 8. The other 96 are in the configuration block: the 32-byte wallet secret and the 64-byte signature. Every other byte is identical, which is what editing a finished file and re-signing its configuration would produce; a rebuild from source would normally change more. The re-signing is my inference from the changed signature field. I did not verify the signatures. Builds 1 and 3 carry the same wallet secret; build 2 carries a different one. Build 1 is an older compile and lacks one thread-count tuning setting. All three have the same capabilities.</p>
+      <p>Build 1 had already been uploaded to VirusTotal, once, before my sensor first received it. That upload cannot be mine, because I did not yet have the file. <span class="ev p">public</span> So someone else held build 1, with its wallet secret, before I did. The secret is shared across recipients and is not a mark set per target.</p>
+      <p>Many of the program's own messages are in French. I draw no conclusion from that about who wrote it.</p>
+      <h3>The configuration block</h3>
+      <p>The configuration is not inside the program proper. It is a 216-byte block appended after it, opening with an eight-character marker, <code class="inl">MUT4CFG1</code>. In order it holds:</p>
+      <ul class="list">
+        <li>the command server's address;</li>
+        <li>a relay hostname;</li>
+        <li>three 32-byte fields, the first of which is the wallet secret (below);</li>
+        <li>a version number;</li>
+        <li>a 64-byte signature over the fields before it.</li>
+      </ul>
+      <p>The program's own error text names the signature scheme as Ed25519 and reports a block whose signature is missing. The file contains Ed25519 signing and verifying code, and the last field is the size of an Ed25519 signature. I did not extract the operator's public key or check the signatures myself, so that they are valid is an inference from the structure and the code. On that reading, an operator can issue a new configuration for an existing build by replacing the block, and nobody else can without the signing key. The block is <strong>signed, not encrypted</strong>: everything in it can be read.</p>
+      <p><strong>The wallet secret.</strong> The first 32-byte field is a private key from which the program derives a Monero address by the standard method; the code places the derived address in its mining-pool login. The derivation is confirmed from the decompiled configuration parser and reproduced independently. It is not confirmed on the blockchain: I have not looked the address up in any pool or transaction record.</p>
+      <p>I am not printing the key or the derived address. That is a courtesy and not a protection. The block is unencrypted, I have given its marker and field order, and one build is already listed publicly, so anyone who wants the key can read it out of a sample. I only prefer that this report is not where it gets copied from.</p>
+      <p><strong>The relay hostname.</strong> The block and the program name two hostnames under one domain: one for the mining relay and one for updates. Neither exists in public DNS, and neither has any recorded history. The domain they sit under is an ordinary website with no evidence of any involvement. I am not naming it, for the same reason as the key: anyone with a sample can read it, but a report that prints it invites people to block or blame a site that has done nothing. As the next section shows, the program does not need those names to resolve.</p>
+    </div>
+  </section>
+  <section>
+    <span class="kick">03</span>
+    <h2>What it did in the lab</h2>
+    <div class="prose">
+      <p><span class="ev l">lab</span></p>
+      <p>One run, on one Debian 13 virtual machine, as an ordinary user, on a network with no route to the internet. A second machine answered DNS with fake replies and listened on the ports a miner might try. Nothing from the run left the lab.</p>
+      <ul class="list">
+        <li><strong>It detached and renamed itself.</strong> The program returned within about two seconds and left a multi-threaded background process whose short name is <code class="inl">[kworker/0:1]</code>, brackets included. That copies how <code class="inl">ps</code> displays a kernel worker thread, but the copy is flawed in ways that make it easy to spot (see <em>Indicators</em>). A real kernel thread also has no executable file and belongs to root; this one ran as my test user.</li>
+        <li><strong>It left little behind.</strong> On disk: an empty directory <code class="inl">/dev/shm/.otas</code> and a 32-byte state file in <code class="inl">/dev/shm</code> whose name starts <code class="inl">.s</code>. On the network: a listener on local port 9443.</li>
+        <li><strong>It looked up the two hostnames</strong> through the system resolver. (My fake DNS answered; on the real internet these lookups fail.)</li>
+        <li><strong>It tried to reach its command server three ways, in order:</strong> 1. a TCP connection to the server's port 8099; 2. one second later, a TCP connection to the same server's port 80; 3. one second after that, DNS TXT queries sent directly to the server's port 53, ignoring the system's resolver.</li>
+        <li><strong>It never tried to mine.</strong> No connection to any pool port was attempted in about three minutes of traffic. The program waits for its command server before it starts work.</li>
+      </ul>
+      <h3>The DNS fallback</h3>
+      <p>The DNS queries carry the program's messages to its server, cut into pieces and placed in the query name. I did not decode the contents. Each cycle sends two messages, each with its own constant opening, followed by a poll for work; by their position these are most likely the registration and telemetry messages of the "mob" protocol. Each query asks for a TXT record. The name has this layout:</p>
+      <div class="code"><pre><code>&lt;10-digit sequence&gt;-&lt;piece&gt;-&lt;pieces in message&gt;.&lt;base32 data&gt;.&lt;relay hostname&gt;</code></pre></div>
+      <p>and the program polls for work with a second kind of name:</p>
+      <div class="code"><pre><code>t&lt;8 hex digits&gt;.task.&lt;relay hostname&gt;</code></pre></div>
+      <p>The sequence number rises by one per message. A message is cut into four to six pieces, each carried as one label of 40 to 63 characters in the base32hex alphabet (digits and the letters a to v). Pieces of one message follow each other in under a second, and a task poll follows each burst a few seconds later. With no answer coming back, the program repeated the whole cycle about every twenty seconds; that interval may differ when the server responds. The eight hex digits in the task poll stay the same for the run and also appear in the name of the state file. The layout was the same throughout my capture.</p>
+      <p>Because the queries go straight to the command server's address, the hostname at the end is only a label: the server answers for it whether or not the domain exists publicly. Blocking the domain does nothing. What stands out on a network is a host sending TXT queries with long base32 labels to an address that is not one of its resolvers.</p>
+      <p>Two patterns for the start of the query name, which do not depend on the domain:</p>
+      <div class="code"><pre><code>^[0-9]{10}-[0-9]{1,2}-[0-9]{1,2}\.[0-9a-v]{40,63}\.
+^t[0-9a-f]{8}\.task\.</code></pre></div>
+      <p>Match them without regard to case, since DNS names are not case sensitive. These were checked against the queries in my one lab capture. They have not been tested against ordinary DNS traffic for false matches. I am not publishing the capture or raw queries, because every query name contains the domain I am not naming.</p>
+    </div>
+  </section>
+  <section>
+    <span class="kick">04</span>
+    <h2>What the file says it can do</h2>
+    <div class="prose">
+      <p><span class="ev c">static, named in the file</span></p>
+      <p>None of this was seen working. Each line rests on names, messages or settings present in the file.</p>
+      <div class="tw"><table>
+        <thead><tr><th>Capability</th><th>What points to it</th></tr></thead>
+        <tbody>
+          <tr><td>Monero mining (RandomX) through a pool protocol</td><td>Mining and pool-protocol routine names; three memory modes</td></tr>
+          <tr><td>A command protocol of its own, called "mob"</td><td>Versioned message types for hello, command, scan, telemetry, update and full deployment</td></tr>
+          <tr><td>Proof of work at login</td><td>A difficulty setting for registering with the server</td></tr>
+          <tr><td>Scanning address ranges on command</td><td>Scan message type; settings for target ranges and scan rate</td></tr>
+          <tr><td>Loading a module into Redis servers</td><td>Module file paths under <code class="inl">/tmp</code>, <code class="inl">/dev/shm</code> and <code class="inl">/var/lib/redis</code></td></tr>
+          <tr><td>Running from memory with no file on disk</td><td>Memory-file and execute-from-descriptor calls; a "fileless" setting</td></tr>
+          <tr><td>Watching program starts on the host through kernel tracing</td><td>References to the tracing capability and the exec tracepoint</td></tr>
+          <tr><td>Self-update with hot swap</td><td>Update message type, update settings, a previous-version field</td></tr>
+          <tr><td>Adjusting CPU use to stay unnoticed</td><td>Named ceilings for idle, stealth, hold and expand</td></tr>
+          <tr><td>Reporting through a web-analytics endpoint</td><td>A request template for a public analytics service</td></tr>
+          <tr><td>Removing its own file</td><td>Keep-self and erase messages</td></tr>
+          <tr><td>A module named "stegomimicry"</td><td>A module of that name in the program's own code. It sits among the names of the program's working modules, not among the TLS library's strings. Nothing I have shows what it does or what calls it.</td></tr>
+        </tbody>
+      </table></div>
+      <p>The file also contains the names of post-quantum key-exchange groups. Those come with the TLS library it uses and are present whether or not they are used. I captured no TLS handshake, so I make no claim that the program uses them.</p>
+      <h3>The embedded installer</h3>
+      <p>The program carries a short shell script, about 1.2 KB, that installs it on a new host <span class="ev c">static</span>:</p>
+      <ol class="list">
+        <li>makes a hidden working directory under <code class="inl">/dev/shm</code>, or under <code class="inl">/tmp</code> if that fails;</li>
+        <li>takes a lock so only one copy runs;</li>
+        <li>downloads the build for the host's real architecture;</li>
+        <li>prints a fixed success token that the sender can check;</li>
+        <li>adds an <code class="inl">@reboot</code> cron entry and a systemd user service that always restarts;</li>
+        <li>runs the program in a loop, waiting a random 17 to 46 seconds between restarts.</li>
+      </ol>
+    </div>
+  </section>
+  <section>
+    <span class="kick">05</span>
+    <h2>Indicators</h2>
+    <div class="prose">
+      <p><strong>Files</strong> <span class="ev c">static</span>: the three SHA-256 values above.</p>
+      <p><strong>Network</strong> <span class="ev s">sensor, static, lab</span>:</p>
+      <div class="tw"><table>
+        <thead><tr><th>Indicator</th><th>Role</th></tr></thead>
+        <tbody>
+          <tr><td><code class="inl">111.90.143.21</code></td><td>Attacking address, download host and command server</td></tr>
+          <tr><td>TCP 8080 on that address, paths <code class="inl">/x86_64</code>, <code class="inl">/l64</code>, <code class="inl">/agent</code>, each with <code class="inl">?rig=&lt;hex&gt;</code></td><td>Downloads</td></tr>
+          <tr><td>TCP 8099, then TCP 80, on that address</td><td>Command server</td></tr>
+          <tr><td>UDP 53 on that address, TXT queries in the layout above</td><td>DNS fallback</td></tr>
+        </tbody>
+      </table></div>
+      <p><strong>On a host</strong> <span class="ev c">static unless marked</span>:</p>
+      <div class="tw"><table>
+        <thead><tr><th>Sign</th><th>Note</th></tr></thead>
+        <tbody>
+          <tr><td><code class="inl">/proc/&lt;pid&gt;/comm</code> containing square brackets, here <code class="inl">[kworker/0:1]</code></td><td>Seen in the lab; a real kernel worker's name has none</td></tr>
+          <tr><td>A <code class="inl">kworker</code> process whose <code class="inl">/proc/&lt;pid&gt;/cmdline</code> is not empty</td><td>Seen in the lab; kernel threads have an empty one</td></tr>
+          <tr><td>A <code class="inl">kworker</code> process with memory in use, an executable, threads, or a non-root owner</td><td>Seen in the lab</td></tr>
+          <tr><td><code class="inl">/dev/shm/.otas/</code>; <code class="inl">/dev/shm/.s&lt;hex&gt;</code> (32 bytes)</td><td>Seen in the lab</td></tr>
+          <tr><td>A listener on 127.0.0.1:9443</td><td>Seen in the lab</td></tr>
+          <tr><td><code class="inl">/dev/shm/.&lt;tag&gt;/svc</code>, <code class="inl">/tmp/.&lt;tag&gt;/</code></td><td>Installer's working directory</td></tr>
+          <tr><td><code class="inl">/var/tmp/kworker</code>, <code class="inl">/usr/local/bin/kworker</code>, <code class="inl">/var/tmp/.kworker.lock</code></td><td>Program copies and lock</td></tr>
+          <tr><td><code class="inl">~/.config/systemd/user/&lt;tag&gt;.service</code>; <code class="inl">/etc/systemd/system/kworker.service</code></td><td>Persistence</td></tr>
+          <tr><td>An <code class="inl">@reboot</code> entry in a user's crontab pointing into <code class="inl">/dev/shm</code> or <code class="inl">/tmp</code></td><td>Persistence</td></tr>
+          <tr><td><code class="inl">/tmp/ps.so</code>, <code class="inl">/tmp/exp.so</code>, <code class="inl">/dev/shm/ps.so</code>, <code class="inl">/var/lib/redis/ps.so</code></td><td>Redis module paths</td></tr>
+        </tbody>
+      </table></div>
+      <p>The first three rows come from comparing the process with a real kernel worker on the same lab machine. The program writes <code class="inl">[kworker/0:1]</code>, brackets included, as its short name. A real kernel worker's short name has no brackets (the one beside it was <code class="inl">kworker/0:1-events</code>); <code class="inl">ps</code> adds them on display when a process has no command line. This program does have a command line. It begins <code class="inl">kworker/0:1</code>, and the tail of the original command line is left behind it. So <code class="inl">ps aux</code> shows it without brackets, next to real workers that have them. It also showed memory in use and state <code class="inl">Ssl</code>, where the real worker showed no memory and state <code class="inl">I</code>. Any one of the three sets it apart.</p>
+      <p>This check lists any process that has <code class="inl">kworker</code> in its short name and a command line that is not empty. Real kernel threads always have an empty one, so it would also catch a later version that fixes the brackets:</p>
+      <div class="code"><pre><code>for pid in /proc/[0-9]*/comm; do p=${pid%/comm}; if grep -qs 'kworker' "$pid" &amp;&amp; [ "$(cat "$p/cmdline" 2&gt;/dev/null | wc -c)" -gt 0 ]; then echo "SUSPICIOUS: PID ${p##*/} comm=$(tr -d '\n' &lt; $pid) cmdline=$(tr '\0' ' ' &lt; $p/cmdline)"; fi; done</code></pre></div>
+      <p><strong>Docker daemon logs</strong> <span class="ev s">sensor</span>: a run of about 150 <code class="inl">PUT /containers/&lt;id&gt;/archive?path=/tmp</code> requests to one container within three minutes, each around 18 KB, is this delivery. Ordinary tooling sends one archive, not hundreds.</p>
+      <p><strong>YARA</strong>: <a href="https://github.com/its-pickle-rickk/MutantV4/blob/main/detection/mutant_v4.yar"><code class="inl">detection/mutant_v4.yar</code></a>. It keys on the configuration marker, the command protocol's identifiers, the transport module name and the camouflage strings, and does not use the domain. Tested with YARA 4.5.0: it matches all three builds and none of 28 other Linux malware samples from my collection, across six architectures. That is a small negative set and it contains no ordinary system programs, so treat a match as a strong lead and check it.</p>
+    </div>
+  </section>
+  <section>
+    <span class="kick">06</span>
+    <h2>Has this been seen before?</h2>
+    <div class="prose">
+      <p>I searched on 11 December 2026 for the program's name, its configuration marker, its protocol identifiers and the first build's hash, and found nothing <span class="ev p">public</span>. Two published families are near it in kind and are different programs:</p>
+      <ul class="list">
+        <li><strong>Pequod</strong> (<a href="https://cypho.io/blogs/a-docker-and-redis-botnet-delivering-an-xmrig-miner-and-reverse-proxy-payload">Cypho, 13 August 2026</a>): spreads through exposed Docker APIs and Redis, and loads a purpose-built module into Redis. It is a shell dropper with Python helpers that downloads what the report calls an unmodified XMRig release.</li>
+        <li><strong>CARBONATO</strong> (<a href="https://www.threatdown.com/blog/carbonato/">ThreatDown, 22 September 2026</a>): spreads through exposed Docker APIs, and its process arguments imitate a kernel worker thread (<code class="inl">[kworker/u2:0]</code>). It is built from shell scripts around an open-source AI agent framework given a persona named "GH0ST", takes tasks through Telegram, and opens a reverse SSH tunnel. The report lists XMRig among the agent's tools and a miner disguised as a system service.</li>
+      </ul>
+      <p>CARBONATO deserves a direct comparison, because three things overlap: the Docker API entry, the <code class="inl">kworker</code> disguise, and the word "ghost" (its agent persona; a transport module name inside mutant-v4). I read both parts of the ThreatDown report for mutant-v4's identifiers: its name, its configuration marker, its protocol names, the Rust tool chain, the DNS fallback, port 8099 and the command server's address. None appears. CARBONATO as published is scripts and an agent framework controlled over Telegram; mutant-v4 is a single compiled Rust program with its own signed configuration and its own protocol. Nothing inside the mutant-v4 files points the other way: they share no paths, names or identifiers with what that report describes. On that evidence they are different programs. I cannot say whether the people behind them are connected.</p>
+    </div>
+  </section>
+  <section>
+    <span class="kick">07</span>
+    <h2>Method and limits</h2>
+    <div class="prose">
+      <ul class="list">
+        <li>The files were delivered to my honeypot sensors. I do not know of any real victim.</li>
+        <li>One lab run of one build, as an ordinary user, with no route to the command server. Everything the server would have told the program to do is unseen: mining, scanning, Redis, updates.</li>
+        <li>The capability table comes from names and messages in the file. A name is not proof that the code behind it works, or is finished.</li>
+        <li>I did not contact the command server, the hostnames or any pool, and I did not use the key in the configuration.</li>
+        <li>Not printed here: the wallet key and address, the builder's account name that appears in build paths, the domain the two hostnames sit under, raw DNS queries from the lab, and the <code class="inl">rig</code> values. All but the last can be read from a sample; leaving them out is a courtesy, not a safeguard.</li>
+        <li>Exact capture times and counts are omitted. This makes my sensors harder to pick out from the report alone; it does not hide them from the operator.</li>
+      </ul>
+    </div>
+  </section>
+
+  <footer>
+    <p class="mono">mutant-v4 &middot; Rust Monero miner &middot; TLP:CLEAR</p>
+    <p>Captured on my own sensors. Description and detection only; no malware is distributed in this
+    repository. Full writeup in <a href="https://github.com/its-pickle-rickk/MutantV4">README.md</a>.</p>
+    <p><a href="https://github.com/its-pickle-rickk/MutantV4">GitHub</a> &middot;
+    <a href="https://its-pickle-rickk.github.io/Swissnet/">swissnet</a> &middot;
+    <a href="https://its-pickle-rickk.github.io/td-agent/">td-agent</a> &middot;
+    <a href="https://its-pickle-rickk.github.io/Patchworm/">PatchWorm</a> &middot;
+    <a rel="me" href="https://infosec.exchange/@its_pickle_rickk">Mastodon</a> &middot;
+    MIT License</p>
+  </footer>
+</main>
+
+<script>
+(function(){
+  var sun='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19"/></svg>';
+  var moon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
+  var btn=document.getElementById('themeBtn');
+  function cur(){var a=document.documentElement.getAttribute('data-theme');if(a)return a;
+    return (window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}
+  function paint(){btn.innerHTML=cur()==='dark'?sun:moon;}
+  try{var s=localStorage.getItem('mutantv4-theme');if(s)document.documentElement.setAttribute('data-theme',s);}catch(e){}
+  paint();
+  btn.addEventListener('click',function(){
+    var next=cur()==='dark'?'light':'dark';
+    document.documentElement.setAttribute('data-theme',next);
+    try{localStorage.setItem('mutantv4-theme',next);}catch(e){}
+    paint();
+  });
+  document.querySelectorAll('.cp').forEach(function(b){
+    b.addEventListener('click',function(){
+      var el=document.getElementById(b.getAttribute('data-copy'));
+      var txt=el?(el.textContent||'').trim():'';
+      function done(){b.classList.add('done');var o=b.textContent;b.textContent='copied';
+        setTimeout(function(){b.classList.remove('done');b.textContent=o;},1400);}
+      if(navigator.clipboard&&navigator.clipboard.writeText){
+        navigator.clipboard.writeText(txt).then(done,function(){sel(el);});
+      }else{sel(el);}
+      function sel(n){try{var r=document.createRange();r.selectNodeContents(n);
+        var s=window.getSelection();s.removeAllRanges();s.addRange(r);}catch(e){}}
+    });
+  });
+})();
+</script>
+</body>
+</html>

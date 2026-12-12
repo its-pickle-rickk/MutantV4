@@ -1,0 +1,306 @@
+# mutant-v4: a Rust miner that falls back to DNS when its C2 is blocked
+
+*[@its_pickle_rickk](https://infosec.exchange/@its_pickle_rickk) · Phoenix A honeypot project · captured December 2026*
+
+In December 2026 an attacker used the fake Docker API on my honeypot to deliver a 2.4 MB Linux program
+that calls itself **mutant-v4**. It is a Monero miner written in Rust, and it is built with more care than
+most miners that arrive this way: its configuration is signed, it hides under a kernel thread's name, and
+when it cannot reach its command server over TCP it switches to DNS.
+
+I ran it once in an isolated lab. It never mined there, because it waits for its command server first.
+Most of what follows therefore describes what the file contains, not what I watched it do, and I mark
+which is which.
+
+I found no public report of this family as of 11 December 2026.
+
+Evidence labels: *(sensor)* recorded by my honeypot; *(lab)* seen in an isolated lab run with no route to
+the internet; *(static)* read from the file's strings, structure and limited decompilation, without
+running it; *(public)* checked against public records. **Named in the file** means a capability whose
+names or messages are present but which I have not seen work.
+
+## TL;DR
+
+- **A Rust miner that names itself.** A stripped, statically linked x86-64 program whose usage line reads
+  `mutant-v4`. Three builds reached me; they share one code base and differ in configuration. *(static)*
+- **Two deliveries at once through the Docker API.** The attacker has the container download the miner
+  over HTTP, and in the same second starts pushing the same file into the container in 150 small
+  archive uploads. The second path needs no download tool inside the container. *(sensor)*
+- **Signed configuration.** A short block at the end of the file carries the server address, a relay
+  hostname and the wallet secret, followed by a signature. It is signed but not encrypted. *(static)*
+- **Three ways home.** One TCP port, then port 80, then DNS TXT queries sent straight to the command
+  server's address. *(lab)*
+- **It hides as `kworker`.** The running process takes a kernel worker thread's name. The disguise is flawed and easy to spot. *(lab)*
+- **It waits for orders.** In my run it never contacted a mining pool, because no command server
+  answered. *(lab)*
+- **A long list of named capabilities I have not seen work:** scanning address ranges, loading Redis
+  modules, running from memory without a file, updating itself, throttling its CPU use. *(static)*
+- **Indicators, a YARA rule, a Docker log hunt and a DNS pattern are below.**
+
+## How it arrived *(sensor)*
+
+| When | What |
+|---|---|
+| Late November | First contact. One address works on my Docker API decoy for a few days: it creates containers, tries to reach the host from inside them, and has them fetch a small shell script from itself. |
+| December, Day 1 | The same address returns. It creates containers and, for each, does two things at once (below). |
+| Day 1, continued | Three builds of the miner are delivered within a few hours. |
+
+Exact times and counts are left out so that the report does not make my sensors easier to pick out. That
+is a limited measure: the operator knows what was sent where, and can likely work out which targets were
+mine from the delivery described here.
+
+**Path one: download.** The container is told to fetch a file from port 8080 of the attacking address.
+The path names the architecture (`/x86_64`, or `/l64`) and carries a `rig=<hex>` parameter. A small shell
+script is offered the same way at `/agent?rig=<hex>`. The `rig` value rose from one delivery to the next, so it looks
+like a session or build counter and not an identifier for the victim; I do not publish the values.
+
+**Path two: chunked archive upload.** Docker's API lets a client put a tar archive into a container's
+filesystem. Starting in the same second as the download, the attacker sent each container 150 such
+archives into `/tmp`, each wrapping one piece of at most 16,000 bytes. Joined in order, the pieces of a
+batch are byte-for-byte the miner that the same container was told to download: same size, same SHA-256.
+
+The upload path works in a container that has no `curl` or `wget`, and it never produces a download URL,
+so a defender who only watches for outbound fetches from containers will not see it.
+
+The decoy executes nothing. I have the files because it stores what is uploaded and fetches what it is
+told to fetch.
+
+## What the file is *(static)*
+
+| Build | Size | SHA-256 | Note |
+|---|---:|---|---|
+| 1 | 2,393,616 bytes | `99070826ccf84d064f59e6631e45fc0bad7ed2f9906d357d431ed652b1617bd2` | Older build |
+| 2 | 2,397,712 bytes | `aeaed36f4f4d5a71f41004865d0c1c92fbe45998e0f9a6853c9c98f0733ce074` | Same code as build 3, different wallet secret |
+| 3 | 2,397,712 bytes | `8f436034a5c03a232c13f207f0907455c3c38df614fc0daab19d17397931fae6` | Same configuration as build 1 |
+
+All three are 64-bit ELF programs for x86-64, statically linked, position independent and stripped. They
+are not packed. The tool chain is Rust; the file names the common Rust libraries for TLS, async
+networking and HTTP.
+
+Builds 2 and 3 differ by 97 bytes. One is a single digit in an embedded shell command, which changes a
+start-up delay from 3 seconds to 8. The other 96 are in the configuration block: the 32-byte wallet
+secret and the 64-byte signature. Every other byte is identical, which is what editing a finished file and
+re-signing its configuration would produce; a rebuild from source would normally change more. The
+re-signing is my inference from the changed signature field. I did not verify the signatures. Builds 1 and 3
+carry the same wallet secret; build 2 carries a different one.
+Build 1 is an older compile and lacks one thread-count tuning setting. All three have the same
+capabilities.
+
+Build 1 had already been uploaded to VirusTotal, once, before my sensor first received it. That upload cannot be mine, because I did not yet have the file. *(public)* So someone else held build 1, with its wallet secret, before I did. The secret is shared across recipients and is not a mark set per target.
+
+Many of the program's own messages are in French. I draw no conclusion from that about who wrote it.
+
+### The configuration block
+
+The configuration is not inside the program proper. It is a 216-byte block appended after it, opening
+with an eight-character marker, `MUT4CFG1`. In order it holds:
+
+- the command server's address;
+- a relay hostname;
+- three 32-byte fields, the first of which is the wallet secret (below);
+- a version number;
+- a 64-byte signature over the fields before it.
+
+The program's own error text names the signature scheme as Ed25519 and reports a block whose signature
+is missing. The file contains Ed25519 signing and verifying code, and the last field is the size of an
+Ed25519 signature. I did not extract the operator's public key or check the signatures myself, so that
+they are valid is an inference from the structure and the code. On that reading, an operator can issue a
+new configuration for an existing build by replacing the block, and nobody else can without the signing
+key. The block is **signed, not encrypted**: everything in it can
+be read.
+
+**The wallet secret.** The first 32-byte field is a private key from which the program derives a Monero
+address by the standard method; the code places the derived address in its mining-pool login. The
+derivation is confirmed from the decompiled configuration parser and reproduced independently. It is not
+confirmed on the blockchain: I have not looked the address up in any pool or transaction record. 
+
+I am not printing the key or the derived address. That is a courtesy and not a protection. The block is
+unencrypted, I have given its marker and field order, and one build is already listed publicly, so
+anyone who wants the key can read it out of a sample. I only prefer that this report is not where it gets
+copied from.
+
+**The relay hostname.** The block and the program name two hostnames under one domain: one for the mining
+relay and one for updates. Neither exists in public DNS, and neither has any recorded history. The domain
+they sit under is an ordinary website with no evidence of any involvement. I am not naming it, for the
+same reason as the key: anyone with a sample can read it, but a report that prints it invites people to
+block or blame a site that has done nothing. As the next section shows, the program does not need those
+names to resolve.
+
+## What it did in the lab *(lab)*
+
+One run, on one Debian 13 virtual machine, as an ordinary user, on a network with no route to the
+internet. A second machine answered DNS with fake replies and listened on the ports a miner might try.
+Nothing from the run left the lab.
+
+- **It detached and renamed itself.** The program returned within about two seconds and left a multi-threaded background process whose short name is `[kworker/0:1]`, brackets included. That copies how `ps` displays a kernel worker thread, but the copy is flawed in ways that make it easy to spot (see *Indicators*). A real kernel thread also has no executable file and belongs to root; this one ran as my test user.
+- **It left little behind.** On disk: an empty directory `/dev/shm/.otas` and a 32-byte state file in
+  `/dev/shm` whose name starts `.s`. On the network: a listener on local port 9443.
+- **It looked up the two hostnames** through the system resolver. (My fake DNS answered; on the real
+  internet these lookups fail.)
+- **It tried to reach its command server three ways, in order:**
+  1. a TCP connection to the server's port 8099;
+  2. one second later, a TCP connection to the same server's port 80;
+  3. one second after that, DNS TXT queries sent directly to the server's port 53, ignoring the
+     system's resolver.
+- **It never tried to mine.** No connection to any pool port was attempted in about three minutes of
+  traffic. The program waits for its command server before it starts work.
+
+### The DNS fallback
+
+The DNS queries carry the program's messages to its server, cut into pieces and placed in the query
+name. I did not decode the contents. Each cycle sends two messages, each with its own constant opening,
+followed by a poll for work; by their position these are most likely the registration and telemetry messages of the
+"mob" protocol. Each query asks for a TXT record. The name has this layout:
+
+```
+<10-digit sequence>-<piece>-<pieces in message>.<base32 data>.<relay hostname>
+```
+
+and the program polls for work with a second kind of name:
+
+```
+t<8 hex digits>.task.<relay hostname>
+```
+
+The sequence number rises by one per message. A message is cut into four to six pieces, each carried as
+one label of 40 to 63 characters in the base32hex alphabet (digits and the letters a to v). Pieces of one
+message follow each other in under a second, and a task poll follows each burst a few seconds later.
+With no answer coming back, the program repeated the whole cycle about every twenty seconds; that
+interval may differ when the server responds. The eight hex digits in the task poll stay the same for the run and also appear in the name
+of the state file. The layout was the same throughout my capture.
+
+Because the queries go straight to the command server's address, the hostname at the end is only a label:
+the server answers for it whether or not the domain exists publicly. Blocking the domain does
+nothing. What stands out on a network is a host sending TXT queries with long base32 labels to an address
+that is not one of its resolvers.
+
+Two patterns for the start of the query name, which do not depend on the domain:
+
+```
+^[0-9]{10}-[0-9]{1,2}-[0-9]{1,2}\.[0-9a-v]{40,63}\.
+^t[0-9a-f]{8}\.task\.
+```
+
+Match them without regard to case, since DNS names are not case sensitive. These were checked against
+the queries in my one lab capture. They have not been tested against ordinary
+DNS traffic for false matches. I am not publishing the capture or raw queries, because every query name
+contains the domain I am not naming.
+
+## What the file says it can do *(static, named in the file)*
+
+None of this was seen working. Each line rests on names, messages or settings present in the file.
+
+| Capability | What points to it |
+|---|---|
+| Monero mining (RandomX) through a pool protocol | Mining and pool-protocol routine names; three memory modes |
+| A command protocol of its own, called "mob" | Versioned message types for hello, command, scan, telemetry, update and full deployment |
+| Proof of work at login | A difficulty setting for registering with the server |
+| Scanning address ranges on command | Scan message type; settings for target ranges and scan rate |
+| Loading a module into Redis servers | Module file paths under `/tmp`, `/dev/shm` and `/var/lib/redis` |
+| Running from memory with no file on disk | Memory-file and execute-from-descriptor calls; a "fileless" setting |
+| Watching program starts on the host through kernel tracing | References to the tracing capability and the exec tracepoint |
+| Self-update with hot swap | Update message type, update settings, a previous-version field |
+| Adjusting CPU use to stay unnoticed | Named ceilings for idle, stealth, hold and expand |
+| Reporting through a web-analytics endpoint | A request template for a public analytics service |
+| Removing its own file | Keep-self and erase messages |
+| A module named "stegomimicry" | A module of that name in the program's own code. It sits among the names of the program's working modules, not among the TLS library's strings. Nothing I have shows what it does or what calls it. |
+
+The file also contains the names of post-quantum key-exchange groups. Those come with the TLS library it
+uses and are present whether or not they are used. I captured no TLS handshake, so I make no claim that
+the program uses them.
+
+### The embedded installer
+
+The program carries a short shell script, about 1.2 KB, that installs it on a new host *(static)*:
+
+1. makes a hidden working directory under `/dev/shm`, or under `/tmp` if that fails;
+2. takes a lock so only one copy runs;
+3. downloads the build for the host's real architecture;
+4. prints a fixed success token that the sender can check;
+5. adds an `@reboot` cron entry and a systemd user service that always restarts;
+6. runs the program in a loop, waiting a random 17 to 46 seconds between restarts.
+
+## Indicators
+
+**Files** *(static)*: the three SHA-256 values above.
+
+**Network** *(sensor, static, lab)*:
+
+| Indicator | Role |
+|---|---|
+| `111.90.143.21` | Attacking address, download host and command server |
+| TCP 8080 on that address, paths `/x86_64`, `/l64`, `/agent`, each with `?rig=<hex>` | Downloads |
+| TCP 8099, then TCP 80, on that address | Command server |
+| UDP 53 on that address, TXT queries in the layout above | DNS fallback |
+
+**On a host** *(static unless marked)*:
+
+| Sign | Note |
+|---|---|
+| `/proc/<pid>/comm` containing square brackets, here `[kworker/0:1]` | Seen in the lab; a real kernel worker's name has none |
+| A `kworker` process whose `/proc/<pid>/cmdline` is not empty | Seen in the lab; kernel threads have an empty one |
+| A `kworker` process with memory in use, an executable, threads, or a non-root owner | Seen in the lab |
+| `/dev/shm/.otas/`; `/dev/shm/.s<hex>` (32 bytes) | Seen in the lab |
+| A listener on 127.0.0.1:9443 | Seen in the lab |
+| `/dev/shm/.<tag>/svc`, `/tmp/.<tag>/` | Installer's working directory |
+| `/var/tmp/kworker`, `/usr/local/bin/kworker`, `/var/tmp/.kworker.lock` | Program copies and lock |
+| `~/.config/systemd/user/<tag>.service`; `/etc/systemd/system/kworker.service` | Persistence |
+| An `@reboot` entry in a user's crontab pointing into `/dev/shm` or `/tmp` | Persistence |
+| `/tmp/ps.so`, `/tmp/exp.so`, `/dev/shm/ps.so`, `/var/lib/redis/ps.so` | Redis module paths |
+
+The first three rows come from comparing the process with a real kernel worker on the same lab machine. The program writes `[kworker/0:1]`, brackets included, as its short name. A real kernel worker's short name has no brackets (the one beside it was `kworker/0:1-events`); `ps` adds them on display when a process has no command line. This program does have a command line. It begins `kworker/0:1`, and the tail of the original command line is left behind it. So `ps aux` shows it without brackets, next to real workers that have them. It also showed memory in use and state `Ssl`, where the real worker showed no memory and state `I`. Any one of the three sets it apart.
+
+This check lists any process that has `kworker` in its short name and a command line that is not empty. Real kernel threads always have an empty one, so it would also catch a later version that fixes the brackets:
+
+```
+for pid in /proc/[0-9]*/comm; do p=${pid%/comm}; if grep -qs 'kworker' "$pid" && [ "$(cat "$p/cmdline" 2>/dev/null | wc -c)" -gt 0 ]; then echo "SUSPICIOUS: PID ${p##*/} comm=$(tr -d '\n' < $pid) cmdline=$(tr '\0' ' ' < $p/cmdline)"; fi; done
+```
+
+**Docker daemon logs** *(sensor)*: a run of about 150 `PUT /containers/<id>/archive?path=/tmp` requests to
+one container within three minutes, each around 18 KB, is this delivery. Ordinary tooling sends one
+archive, not hundreds.
+
+**YARA**: [`detection/mutant_v4.yar`](detection/mutant_v4.yar). It keys on the configuration marker, the command
+protocol's identifiers, the transport module name and the camouflage strings, and does not use the
+domain. Tested with YARA 4.5.0: it matches all three builds and none of 28 other Linux malware samples from my collection, across six
+architectures. That is a small negative set and it contains no ordinary system programs, so treat a
+match as a strong lead and check it.
+
+## Has this been seen before?
+
+I searched on 11 December 2026 for the program's name, its configuration marker, its protocol
+identifiers and the first build's hash, and found nothing *(public)*. Two published families are near it
+in kind and are different programs:
+
+- **Pequod** ([Cypho, 13 August 2026](https://cypho.io/blogs/a-docker-and-redis-botnet-delivering-an-xmrig-miner-and-reverse-proxy-payload)):
+  spreads through exposed Docker APIs and Redis, and loads a purpose-built module into Redis. It is a
+  shell dropper with Python helpers that downloads what the report calls an unmodified XMRig release.
+- **CARBONATO** ([ThreatDown, 22 September 2026](https://www.threatdown.com/blog/carbonato/)): spreads
+  through exposed Docker APIs, and its process arguments imitate a kernel worker thread
+  (`[kworker/u2:0]`). It is built from shell scripts around an open-source AI agent framework given a
+  persona named "GH0ST", takes tasks through Telegram, and opens a reverse SSH tunnel. The report lists
+  XMRig among the agent's tools and a miner disguised as a system service.
+
+CARBONATO deserves a direct comparison, because three things overlap: the Docker API entry, the `kworker`
+disguise, and the word "ghost" (its agent persona; a transport module name inside mutant-v4). I read both
+parts of the ThreatDown report for mutant-v4's identifiers: its name, its configuration marker, its
+protocol names, the Rust tool chain, the DNS fallback, port 8099 and the command server's address. None
+appears. CARBONATO as published is scripts and an agent framework controlled over Telegram; mutant-v4 is
+a single compiled Rust program with its own signed configuration and its own protocol. Nothing inside
+the mutant-v4 files points the other way: they share no paths, names or identifiers with what that
+report describes. On that evidence they are different programs. I cannot say whether the people behind
+them are connected.
+
+## Method and limits
+
+- The files were delivered to my honeypot sensors. I do not know of any real victim.
+- One lab run of one build, as an ordinary user, with no route to the command server. Everything the
+  server would have told the program to do is unseen: mining, scanning, Redis, updates.
+- The capability table comes from names and messages in the file. A name is not proof that the code
+  behind it works, or is finished.
+- I did not contact the command server, the hostnames or any pool, and I did not use the key in the
+  configuration.
+- Not printed here: the wallet key and address, the builder's account name that appears in build paths,
+  the domain the two hostnames sit under, raw DNS queries from the lab, and the `rig` values. All but the
+  last can be read from a sample; leaving them out is a courtesy, not a safeguard.
+- Exact capture times and counts are omitted. This makes my sensors harder to pick out from the report
+  alone; it does not hide them from the operator.
