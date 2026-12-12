@@ -8,6 +8,8 @@ rule mutant_v4_miner
         hash1 = "99070826ccf84d064f59e6631e45fc0bad7ed2f9906d357d431ed652b1617bd2"
         hash2 = "aeaed36f4f4d5a71f41004865d0c1c92fbe45998e0f9a6853c9c98f0733ce074"
         hash3 = "8f436034a5c03a232c13f207f0907455c3c38df614fc0daab19d17397931fae6"
+        hash4 = "afba156a617c5dea97d420f4155efd3ba1dcdda7d3fee2b24ef4930b3abadd50"
+        hash5 = "c9606fd3e684d9192944651e1514f71d5df0131a81c0c66fc3afa9f48bf6b57c"
 
     strings:
         // Config trailer magic — 8 bytes, appears at EOF region

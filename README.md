@@ -21,7 +21,7 @@ names or messages are present but which I have not seen work.
 ## TL;DR
 
 - **A Rust miner that names itself.** A stripped, statically linked x86-64 program whose usage line reads
-  `mutant-v4`. Three builds reached me; they share one code base and differ in configuration. *(static)*
+  `mutant-v4`. Three builds reached me; they share one code base and differ in configuration. *(static)* Two later files, build 4, are covered in the update near the end.
 - **Two deliveries at once through the Docker API.** The attacker has the container download the miner
   over HTTP, and in the same second starts pushing the same file into the container in 150 small
   archive uploads. The second path needs no download tool inside the container. *(sensor)*
@@ -221,7 +221,7 @@ The program carries a short shell script, about 1.2 KB, that installs it on a ne
 
 ## Indicators
 
-**Files** *(static)*: the three SHA-256 values above.
+**Files** *(static)*: the five SHA-256 values in this report (three above, two in the update below).
 
 **Network** *(sensor, static, lab)*:
 
@@ -231,6 +231,7 @@ The program carries a short shell script, about 1.2 KB, that installs it on a ne
 | TCP 8080 on that address, paths `/x86_64`, `/l64`, `/agent`, each with `?rig=<hex>` | Downloads |
 | TCP 8099, then TCP 80, on that address | Command server |
 | UDP 53 on that address, TXT queries in the layout above | DNS fallback |
+| `95.133.161.254` | Second attacking address and download host *(sensor)*; command server in build 4b *(static)* |
 
 **On a host** *(static unless marked)*:
 
@@ -261,7 +262,7 @@ archive, not hundreds.
 
 **YARA**: [`detection/mutant_v4.yar`](detection/mutant_v4.yar). It keys on the configuration marker, the command
 protocol's identifiers, the transport module name and the camouflage strings, and does not use the
-domain. Tested with YARA 4.5.0: it matches all three builds and none of 28 other Linux malware samples from my collection, across six
+domain. Tested with YARA 4.5.0: it matches all five files (builds 1 to 4b) and none of 28 other Linux malware samples from my collection, across six
 architectures. That is a small negative set and it contains no ordinary system programs, so treat a
 match as a strong lead and check it.
 
@@ -289,6 +290,27 @@ a single compiled Rust program with its own signed configuration and its own pro
 the mutant-v4 files points the other way: they share no paths, names or identifiers with what that
 report describes. On that evidence they are different programs. I cannot say whether the people behind
 them are connected.
+
+## Update: build 4 and a second server address *(static, sensor)*
+
+After this report was first written, two more files reached my sensors. Both are a new compile of the same program. I call them build 4a and build 4b.
+
+| Build | Size | SHA-256 | Note |
+|---|---:|---|---|
+| 4a | 2,397,712 bytes | `afba156a617c5dea97d420f4155efd3ba1dcdda7d3fee2b24ef4930b3abadd50` | New compile; same configuration as builds 1 and 3 |
+| 4b | 2,397,713 bytes | `c9606fd3e684d9192944651e1514f71d5df0131a81c0c66fc3afa9f48bf6b57c` | Same code as 4a; new command server address |
+
+**What is the same.** Both files carry the name `mutant-v4`, the `MUT4CFG1` configuration block in the same layout, and the same protocol identifiers. The configuration is still signed and not encrypted. The YARA rule matches both without change. *(static)*
+
+**What is new in the code.** Build 4 is a recompile, not an edited copy: the program code differs from the earlier builds throughout. Three new names appear in the file: `PS_KEEP_SELF=1`, `PH_THREADS=`, and a different path for the cron entry. These are named in the file only. I have not run build 4 and do not know what they do. *(static)*
+
+**A second server address.** Build 4a has the same configuration as builds 1 and 3. Build 4b differs from 4a in its configuration only: the command server address is `95.133.161.254`, and the signature field has a different value. The wallet secret is unchanged. *(static)*
+
+**On my sensors.** The new address began delivering to my sensors about a day after the first deliveries, through the same Docker API route, pushing files into containers and pointing downloads at itself. The original address stopped delivering earlier that day, and I have recorded nothing from it since. I cannot say whether the operator has moved or is keeping both. *(sensor)*
+
+**The wallet secret.** Four of the five files (builds 1, 3, 4a and 4b) carry the same wallet secret. Only build 2 differs. All five files came to my sensors, so this adds nothing to the VirusTotal evidence above that the secret is shared across recipients.
+
+**The signature.** The signature field now has three values across the five files. It changed when only the wallet secret changed (builds 2 and 3) and when only the server address changed (builds 4a and 4b). So it appears to cover at least those two fields. I still have not verified any signature against a key.
 
 ## Method and limits
 
