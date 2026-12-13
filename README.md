@@ -1,11 +1,11 @@
 # mutant-v4: a Rust miner that falls back to DNS when its C2 is blocked
 
-*[@its_pickle_rickk](https://infosec.exchange/@its_pickle_rickk) · Phoenix A honeypot project · captured December 2026 · revision 6, see [Revision history](#revision-history)*
+*[@its_pickle_rickk](https://infosec.exchange/@its_pickle_rickk) · Phoenix A honeypot project · captured December 2026 · revision 7, see [Revision history](#revision-history)*
 
 In December 2026 an attacker used the fake Docker API on my honeypot to deliver a 2.4 MB Linux program
 that calls itself **mutant-v4**. It is a Monero miner written in Rust, and it is built with more care than
 most miners that arrive this way: its configuration is signed, it hides under a kernel thread's name, and
-when it cannot reach its command server over TCP it switches to DNS.
+when it cannot reach its command server over TCP it switches to DNS. I call it a Monero miner because the file names RandomX, the proof-of-work algorithm Monero uses, and the Stratum pool protocol. It never names Monero, it holds no wallet, and I never saw it mine. A few other coins use RandomX as well, so Monero is the likely reading and not an established one.
 
 I ran one build in an isolated lab. It never mined there, because it waits for its command server first.
 Most of what follows therefore describes what the file contains, not what I watched it do, and I mark
@@ -92,13 +92,17 @@ with an eight-character marker, `MUT4CFG1`. In order it holds:
 - three 32-byte fields (the first is discussed below);
 - a four-byte interval of 60 seconds, which the program's messages call a heartbeat;
 - a 64-byte signature over the fields before it;
-- an 11-byte trailing field whose purpose I do not know.
+- an 11-byte trailing field whose purpose I do not know. It does not hold the block's length or its position in the file.
 
-The program's own messages name the signature scheme as Ed25519, and the file contains Ed25519 signing and verifying code. The 64-byte field is the size of an Ed25519 signature. The key that checks the signature is not in the file. The program's messages call that key a trust anchor, and say the configuration is rejected when no anchor is configured or the signature fails. They do not say where the anchor comes from, only that it must come from outside the file. I have not seen that happen, and without the key I could not check the signatures myself, so that they are valid is an inference from the structure and the code. On that reading, an operator can issue a new configuration for an existing build by replacing the block, and nobody else can without the signing key. The block is **signed, not encrypted**: everything in it can be read.
+The program's own messages name the signature scheme as Ed25519, and the file contains Ed25519 signing and verifying code. The 64-byte field is the size of an Ed25519 signature. The program's messages call the key that checks it a trust anchor, and say the configuration is rejected when no anchor is configured or the signature fails. Revision 6 said that this key is not in the file and must come from outside it. I cannot support that. I have not identified the checking key. I tested each of the three 32-byte fields as the key, against many guesses at exactly which bytes are signed, and none verified the signature. That does not rule them out, because I do not know what is signed. I also found no setting in the file that points to an outside source for the key. So whether the signatures are valid, and whether the program enforces them, is unknown.
 
-**The first 32-byte field.** Earlier revisions of this report called this field a wallet secret: a private key from which the program derives its Monero address. That was wrong, and so was the statement that the derivation had been confirmed. The program's own messages show that the mining wallet and the pool are supplied by the command server at run time, and I found no code in the file that could derive a Monero address: neither the Keccak hash nor the base58 encoding that the derivation needs. Both values of the field seen across the five files decode as valid Ed25519 points. That fits a public key but does not prove one, since about half of all 32-byte values do. I do not know what the field is for.
+What I can say is that the block is read. In the lab, build 1 sent its DNS queries for names under the relay hostname, and that hostname appears in the file only inside the block *(lab, static)*. The server address proves less: it is also written into the code itself, outside the block, at three places in every build, among them an HTTP request template and a string that pairs it with port 8099 *(static)*. A program that contacts that address has not necessarily taken it from the block.
 
-I am not printing the values of the three 32-byte fields, because I do not know what they are for. That is caution and not protection. The block is unencrypted, I have given its marker and field order, and at the time of writing all five files can be downloaded from MalwareBazaar with a free account, so anyone who wants the values can read them out of a sample.
+Build 4b shows the operator giving existing code a new configuration by replacing the block (see the update below). Whether anyone else could do the same depends on whether the signature is enforced, which I have not established. The block is **signed, not encrypted**: everything in it can be read.
+
+**The first 32-byte field.** Earlier revisions of this report called this field a wallet secret: a private key from which the program derives its Monero address. That was wrong, and so was the statement that the derivation had been confirmed. The program's own messages show that the mining wallet and the pool are supplied by the command server at run time, and I found no code in the file that could derive a Monero address: neither the Keccak hash nor the base58 encoding that the derivation needs. Revision 6 said that both values of the field decode as valid Ed25519 points. That was wrong for the value carried by builds 1, 3, 4a and 4b: it is not a point on the curve, so it cannot be an Ed25519 public key. Build 2's value is a valid point, as about half of all 32-byte values are. I do not know what the field is for.
+
+I am not printing the values of the three 32-byte fields, because I do not know what they are for. That is caution and not protection. The block is unencrypted and I have given its marker and field order, so anyone who holds one of the files can read the values out of it.
 
 **The relay hostname.** The block and the program name two hostnames under one domain: one for the mining
 relay and one for updates. Neither exists in public DNS, and neither has any recorded history. The domain
@@ -211,7 +215,7 @@ The program carries a short shell script, about 1.2 KB, that installs it on a ne
 | TCP 8080 (`/x86_64`) and TCP 80 (`/l64`, `/agent`) on that address, usually with `?rig=<hex>` | Downloads |
 | TCP 8099, then TCP 80, on that address (seen in the lab with build 1) | Command server |
 | UDP 53 on that address, TXT queries in the layout above (seen in the lab with build 1) | DNS fallback |
-| `95.133.161.254` | Second attacking address. Delivered build 4b from TCP 80 at `/l64?rig=<hex>` and by the same chunked upload *(sensor)*. Command server in build 4b; the same ports and DNS fallback are in its code, but I have not run it *(static)* |
+| `95.133.161.254` | Second attacking address. Delivered build 4b from TCP 80 at `/l64?rig=<hex>` and by the same chunked upload *(sensor)*. Server address in build 4b's configuration block. Build 4b's code also still carries the first address, and I have not run it, so which one it contacts is not established *(static)* |
 
 **On a host** *(static unless marked)*:
 
@@ -249,7 +253,7 @@ match as a strong lead and check it.
 ## Has this been seen before?
 
 I searched on 11 December 2026 for the program's name, its configuration marker, its protocol
-identifiers and the first build's hash, and found no published description of it *(public)*. The files themselves are in public malware repositories, as noted above; what I did not find is anyone writing about them. Two published families are near it
+identifiers and the first build's hash, and found no published description of it *(public)*. Build 1 had been uploaded to VirusTotal before it reached me, as noted above; what I did not find is anyone writing about it. Two published families are near it
 in kind and are different programs:
 
 - **Pequod** ([Cypho, 13 August 2026](https://cypho.io/blogs/a-docker-and-redis-botnet-delivering-an-xmrig-miner-and-reverse-proxy-payload)):
@@ -284,13 +288,13 @@ After this report was first written, two more files reached my sensors. Both are
 
 **What is new in the code.** Build 4 is a recompile, not an edited copy. Build 4a is the same size as builds 2 and 3, 2,397,712 bytes, but compared with build 3 it differs at 1,609,609 byte positions, about 85% of them in the program code. The code section is 64 bytes shorter, and the file size comes out the same because the sections after it start on page boundaries and the padding absorbs the change. A count like that says the program was built again; it does not say how much of the source changed, since a small change shifts everything after it. Build 4 carries no capability name that builds 2 and 3 lack. I have not identified what changed, and I have not run build 4. An earlier version of this update listed `PS_KEEP_SELF=1`, `PH_THREADS=` and a changed cron path as new in build 4. That was wrong: all three are present from build 2 onward. *(static)*
 
-**A second server address.** Build 4a has the same configuration as builds 1 and 3. Build 4b differs from 4a in its configuration only: the command server address is `95.133.161.254`, and the signature field has a different value, as does part of the short trailing field. The address is one character longer, which makes the block and the file one byte larger. The first 32-byte field is unchanged. *(static)*
+**A second server address.** Build 4a has the same configuration as builds 1 and 3. Build 4b differs from 4a in its configuration only: the command server address is `95.133.161.254`, and the signature field has a different value, as do eight of the eleven bytes of the trailing field, which are the same in the other four files. The address is one character longer, which makes the block and the file one byte larger. The first 32-byte field is unchanged. Everything before the block is byte for byte the same in 4a and 4b. That includes the first server address, which is written into the code of every build, so build 4b contains both addresses. I have not run it, and I cannot tell from reading it which address it uses when the two disagree. *(static)*
 
 **On my sensors.** The new address began delivering to my sensors later, through the same Docker API route, pushing files into containers in the same small pieces and pointing downloads at itself. It delivered build 4b. Build 4a came from the original address. The original address made its last delivery on the morning of the day the new one began, and I have recorded nothing from it since. I cannot say whether the operator has moved or is keeping both. *(sensor)*
 
 **The first 32-byte field.** Four of the five files (builds 1, 3, 4a and 4b) carry the same value in it. Only build 2 differs. All five files came to my sensors, so this adds nothing to the VirusTotal evidence above that the value is not unique to my sensors.
 
-**The signature.** The signature field now has three values across the five files. It changed when only the first 32-byte field changed (builds 2 and 3) and when only the server address changed (builds 4a and 4b). So it appears to cover at least those two fields. I still have not verified any signature against a key.
+**The signature.** The signature field now has three values across the five files. It changed when only the first 32-byte field changed (builds 2 and 3), and again between builds 4a and 4b, where the server address and most of the trailing field changed. So it appears to depend on the first field and on something that differs in build 4b. An earlier revision said that only the server address changed between 4a and 4b; the trailing field changed too. None of the three 32-byte fields verified any of the signatures when tested as the checking key.
 
 ## Method and limits
 
@@ -299,15 +303,15 @@ After this report was first written, two more files reached my sensors. Both are
   server would have told the program to do is unseen: mining, scanning, Redis, updates.
 - The capability table comes from names and messages in the file. A name is not proof that the code
   behind it works, or is finished.
-- I did not contact the command server, the hostnames or any pool, and I did not use any value from the configuration block.
+- I did not contact the command server or the two hostnames, and I did not connect to any pool as a miner. Earlier revisions also said I had not used any value from the configuration block. That was false. While I believed the first 32-byte field was a wallet key, I derived Monero addresses and view-only keys from both of its values. I looked the addresses up on the public statistics pages of seven mining pools, and I scanned about 30 days of the Monero chain for payments to them with a view-only wallet, which can see incoming payments and cannot spend, through a public node. Six pools had no record and one returned nothing; the scan found no payments. The result means nothing now: the field is not a wallet key, so those addresses were never the operator's wallet.
 - Not printed here: the values of the three 32-byte fields, the builder's account name that appears in build paths,
-  the domain the two hostnames sit under, raw DNS queries from the lab, and the `rig` values. All but the
-  last can be read from a sample; leaving them out is a courtesy, not a safeguard.
+  the domain the two hostnames sit under, raw DNS queries from the lab, and the `rig` values. Anyone who holds a sample can read all but the last; leaving them out is a courtesy, not a safeguard.
 - Exact capture timestamps and delivery totals are omitted. This makes my sensors harder to pick out from the report
   alone; it does not hide them from the operator.
 
 ## Revision history
 
+- **Revision 7.** Changes after a fourth outside review, and after new tests it prompted. Corrected: the statement that I used no value from the configuration block was false; Method now says what I did with the first field while I believed it was a wallet key. Revision 6 said the key that checks the signature is not in the file and must come from outside; that is withdrawn, and the key is now described as not identified. Revision 6 said both values of the first field are valid Ed25519 points; the value in four of the five files is not. The first server address is also written into the code outside the block, so build 4b contains both addresses, and the signature paragraph in the update no longer says that only the address changed in build 4b. Added: what the lab run shows about the block being read; the result of testing the three fields against the signature; that the trailing field is not a length or position; what "Monero miner" rests on. The paragraph on withheld values no longer refers to where copies of the files can be found. Revision 6 also made two changes its note did not list: the field described as a version number is a four-byte heartbeat interval of 60 seconds, and an 11-byte trailing field after the signature was added to the description.
 - **Revision 6.** Corrected: the first 32-byte field of the configuration block was described as a wallet key. It is not; the mining wallet is supplied by the command server at run time. The field's purpose is unknown. The description of how the signature is checked was corrected with it: the checking key is not in the file.
 - **Revision 5.** Changes after a third outside review. Public availability is stated consistently: the files can be downloaded from MalwareBazaar, and what I did not find is a published description. The wallet secret claim is narrowed from "shared across recipients" to "not unique to my sensors". The lab build is named, and the network table separates what was seen in the lab from what is read from the file. Evidence for calling build 4 a recompile is given, and the file properties now cover all five files. What build 1 lacks is stated the same way throughout.
 - **Revision 4.** Corrections. The update wrongly listed three strings as new in build 4; they date from build 2. The download ports were wrong: `/x86_64` is on port 8080, and `/l64` and `/agent` are on port 80. The configuration block is 217 bytes in build 4b. "Times and counts are omitted" became "timestamps and delivery totals", since the report does give the number of archive uploads.
